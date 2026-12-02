@@ -4,7 +4,7 @@ export const renderer = jsxRenderer(({ children }) => {
   return (
     <html>
       <head>
-        <link href="/static/style.css?v=3" rel="stylesheet" />
+        <link href="/static/style.css?v=4" rel="stylesheet" />
       </head>
       <body>{children}</body>
     </html>

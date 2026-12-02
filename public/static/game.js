@@ -20,6 +20,7 @@
   const JUMP_BUFFER_FRAMES = 6;
   const COYOTE_FRAMES = 5;
   const THROW_COOLDOWN_FRAMES = 15;   // 0.25 s at 60 FPS
+  const THROW_RELEASE = 6;            // frame of the throw animation when the board leaves the hand
   const THROW_SPEED = 4.4 * S;
   const BOARD_GRAVITY = 0.18 * S;
   const MAX_BOARDS = 8;
@@ -472,32 +473,220 @@
   }
 
   // ---------- sprites ----------
-  const SURF_ROWS = [
-    '...dhhhhhd....',
-    '..dhHhhhHhd...',
-    '.dhHhhhhhHhd..',
-    '.dhhhhhhhhhd..',
-    'dhhkkkkkkkhhd.',
-    'dhkkkkkkkkkhd.',
-    'dhkkekkkkekhd.',
-    'dhkkkkkkkkkhd.',
-    'hhkkkKKkkkKhh.',
-    'hhkkkkmkkkhh..',
-    '.hkkkkkkkkkkh.',
-    '..kkkkkkkkkk..',
-    'KkkkkkkkkkkkkK',
-    'KkkkkkkkkkkkkK',
-    'kkkkkkkkkkkkkk',
-    'kkKkkkkkkkKkkk',
-    'kkkkkkkkkkkkkk',
-    '.kkkkkkkkkkkk.',
-    '.kkkkkkkkkkkk.',
-    '..bbbbbbbbbb..',
+  // Surfer is built from pixel-art parts (head, torso, limbs) and posed every frame.
+  const HEAD_ROWS = [
+    '...hhhhhh...',
+    '..hHhhhhhhd.',
+    '.hHhhhhhhhhd',
+    'hHhhhhhhhhhd',
+    'hhkkkkkkkkhd',
+    'hkkkkkkkkkkh',
+    'hkkeekkeekkh',
+    'hkkkkkkkkkkh',
+    'hkkkkknkkkkh',
+    '.kkkkkkkkkk.',
+    '..kkKmmKkk..',
+    '...KKKKKK...',
   ];
-  const SURF_PAL = {
-    d: '#b87a16', h: '#f2c94c', H: '#ffe9a0', k: COL.skin, K: '#b87850',
-    e: '#1b1b1b', m: '#8a4a3a', b: '#2a2a2a',
+  const HEAD_PAL = {
+    h: '#e7b84a', H: '#fff0a0', d: '#a8741a',
+    k: COL.skin, K: '#b87850', e: '#2a1a12', n: '#b97a52', m: '#8a4a3a',
   };
+
+  // Near-side skin is lit, far-side skin is in shade.
+  const SK = { base: COL.skin, light: '#f3c08f', shade: '#c4855b', deep: '#8f4f33' };
+  const SK_FAR = { base: '#c98a5e', light: '#dfa27a', shade: '#a86c49', deep: '#7a4128' };
+  const NEAR_JEANS = { j: COL.jeans, jl: COL.jeansLight, jd: COL.jeansDark };
+  const FAR_JEANS = { j: '#2f5d93', jl: '#4b78b0', jd: '#1b3a60' };
+
+  // Torso half-width per row, neck (0) to waistband (19). Wide shoulders, narrow waist.
+  const TORSO_HW = [3, 6, 8, 9, 9, 9, 8, 8, 7, 7, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5];
+
+  // Pose fields: lean/bob (pixels), thighs/knees/upper arms/elbows (degrees).
+  // Angles are measured from straight down; positive swings forward (toward facing).
+  const POSE_KEYS = ['lean', 'bob', 'fT', 'fK', 'bT', 'bK', 'fA', 'fE', 'bA', 'bE'];
+  const POSE_START = { lean: 0, bob: 0, fT: 2, fK: 3, bT: -3, bK: 5, fA: 6, fE: 34, bA: -8, bE: 20 };
+
+  const deg = (d) => (d * Math.PI) / 180;
+  const toDeg = (r) => (r * 180) / Math.PI;
+  const seg = (angle, len) => [Math.sin(deg(angle)) * len, Math.cos(deg(angle)) * len];
+
+  // Builds a small pixel sprite canvas from a character grid and palette.
+  function makeSprite(rows, pal) {
+    const w = Math.max(...rows.map((r) => r.length));
+    const cv = makeLayer(w, rows.length);
+    const cc = cv.getContext('2d');
+    rows.forEach((row, y) => {
+      for (let x = 0; x < row.length; x++) {
+        const col = pal[row[x]];
+        if (col && row[x] !== '.') fr(cc, x, y, 1, 1, col);
+      }
+    });
+    return cv;
+  }
+
+  // Linear interpolation over [[t, value], ...] keyframes.
+  function keyframes(t, pts) {
+    if (t <= pts[0][0]) return pts[0][1];
+    for (let i = 1; i < pts.length; i++) {
+      const [t1, v1] = pts[i];
+      if (t <= t1) {
+        const [t0, v0] = pts[i - 1];
+        return v0 + ((v1 - v0) * (t - t0)) / (t1 - t0);
+      }
+    }
+    return pts[pts.length - 1][1];
+  }
+
+  // Tapered pixel limb along a line. Each square gets a lit corner and a shaded corner.
+  function limb(c, x0, y0, x1, y1, wa, wb, bulge, col, lightCol, shadeCol) {
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy))));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const w = Math.max(1, Math.round(wa + (wb - wa) * t + bulge * Math.sin(Math.PI * t)));
+      const x = Math.round(x0 + dx * t - w / 2);
+      const y = Math.round(y0 + dy * t - w / 2);
+      fr(c, x, y, w, w, col);
+      fr(c, x, y, 1, 1, lightCol);
+      fr(c, x + w - 1, y + w - 1, 1, 1, shadeCol);
+    }
+  }
+
+  // Torso with lean shear, pecs, six-pack abs, obliques, and jeans waistband.
+  function drawTorso(c, top, lean) {
+    const last = TORSO_HW.length - 1;
+    for (let i = 0; i <= last; i++) {
+      const y = Math.round(top + i);
+      const s = Math.round((lean * (last - i)) / last);
+      const hw = TORSO_HW[i];
+      const x0 = -hw + s;
+      const w = hw * 2;
+      fr(c, x0, y, w, 1, SK.base);
+      fr(c, x0, y, 1, 1, SK.deep);
+      fr(c, x0 + w - 1, y, 1, 1, SK.shade);
+
+      // Deltoid highlights
+      if (i === 2 || i === 3) fr(c, x0 + 2, y, 3, 1, SK.light);
+
+      // Pecs
+      if (i >= 4 && i <= 6) fr(c, s, y, 1, 1, SK.shade);
+      if (i === 5) fr(c, x0 + 3, y, 3, 1, SK.light);
+      if (i === 6) fr(c, x0 + 3, y, w - 6, 1, SK.shade);
+
+      // Abs: centre line and blocks
+      if (i >= 11 && i <= 18) {
+        fr(c, s, y, 1, 1, SK.shade);
+        fr(c, x0 + 2, y, 1, 1, SK.shade);
+        fr(c, x0 + w - 3, y, 1, 1, SK.shade);
+      }
+      if (i === 12 || i === 15) fr(c, -3 + s, y, 6, 1, SK.shade);
+      if (i === 11 || i === 13 || i === 16) {
+        fr(c, -2 + s, y, 1, 1, SK.light);
+        fr(c, 1 + s, y, 1, 1, SK.light);
+      }
+
+      if (i === last) fr(c, x0, y, w, 1, NEAR_JEANS.j);
+    }
+  }
+
+  // Joint positions for one leg, relative to the hip.
+  function legOffsets(hx, thigh, knee) {
+    const [tx, ty] = seg(thigh, 9);
+    const [sx, sy] = seg(thigh - knee, 9);
+    return { kx: hx + tx, ky: ty, ax: hx + tx + sx, ay: ty + sy };
+  }
+
+  function drawLeg(c, hx, hipY, thigh, knee, sh) {
+    const g = legOffsets(hx, thigh, knee);
+    limb(c, hx, hipY, g.kx, hipY + g.ky, 6, 5, 1, sh.j, sh.jl, sh.jd);
+    limb(c, g.kx, hipY + g.ky, g.ax, hipY + g.ay, 5, 3.5, 0.8, sh.j, sh.jl, sh.jd);
+    fr(c, g.ax - 2, hipY + g.ay - 1, 6, 2, COL.sandal);
+    fr(c, g.ax + 1, hipY + g.ay - 2, 1, 1, COL.sandal);
+  }
+
+  function armPoints(sx, sy, a, e) {
+    const [ux, uy] = seg(a, 8);
+    const [fx, fy] = seg(a + e, 7);
+    return { ex: sx + ux, ey: sy + uy, hx: sx + ux + fx, hy: sy + uy + fy };
+  }
+
+  function drawArm(c, sx, sy, a, e, tone) {
+    const p = armPoints(sx, sy, a, e);
+    limb(c, sx, sy, p.ex, p.ey, 5, 4, 1.2, tone.base, tone.light, tone.shade);
+    limb(c, p.ex, p.ey, p.hx, p.hy, 4, 3, 0.3, tone.base, tone.light, tone.shade);
+    blob(c, p.hx, p.hy, 2, tone.base);
+    fr(c, p.hx - 1, p.hy - 1, 1, 1, tone.light);
+  }
+
+  // Upright board gripped at hand x. Bottom edge sits at the feet line.
+  function drawBoardInHand(c, hx) {
+    fr(c, hx - 2, -32, 4, 30, COL.board);
+    fr(c, hx - 1, -32, 1, 30, '#ffffff');
+    fr(c, hx - 2, -32, 4, 2, '#7fb6ff');
+    fr(c, hx - 1, -4, 2, 2, '#222222');
+  }
+
+  // Target pose for the current state: throw, air, landing, walk, or idle.
+  function poseTarget() {
+    const p = player;
+    const T = {};
+    if (p.throwF >= 0) {
+      const f = p.throwF;
+      T.lean = keyframes(f, [[0, 0], [3, -2], [6, 3], [9, 2], [15, 0]]);
+      T.bob = 0;
+      T.fT = 8; T.bT = -8; T.fK = 6; T.bK = 6;
+      T.fA = keyframes(f, [[0, 6], [3, -75], [6, p.aimA], [9, p.aimA], [15, 6]]);
+      T.fE = keyframes(f, [[0, 34], [3, 80], [6, 2], [9, 2], [15, 34]]);
+      T.bA = keyframes(f, [[0, -8], [3, 40], [6, -30], [15, -8]]);
+      T.bE = keyframes(f, [[0, 20], [3, 50], [6, 10], [15, 20]]);
+    } else if (!p.onGround) {
+      if (p.vy < 0) {
+        // Rising: knees tuck, arms reach up
+        T.lean = -1; T.bob = 0;
+        T.fT = 50; T.fK = 70; T.bT = -22; T.bK = 32;
+        T.fA = 140; T.fE = 12; T.bA = 160; T.bE = 12;
+      } else {
+        // Falling: legs reach down, arms spread for balance
+        T.lean = 0.5; T.bob = 0;
+        T.fT = 22; T.fK = 26; T.bT = -18; T.bK = 14;
+        T.fA = 96; T.fE = 30; T.bA = -30; T.bE = 12;
+      }
+    } else if (p.landT > 0) {
+      // Landing crouch
+      T.lean = 2; T.bob = 2;
+      T.fT = 16; T.fK = 42; T.bT = -12; T.bK = 40;
+      T.fA = 8; T.fE = 40; T.bA = -10; T.bE = 22;
+    } else if (Math.abs(p.vx) > 0.1) {
+      // Run cycle: legs alternate, arms swing opposite, board arm steadies
+      const s = Math.sin(p.walkT);
+      const c2 = Math.cos(p.walkT);
+      T.lean = 1.5;
+      T.bob = -Math.abs(s) * 1.5;
+      T.fT = 26 * s; T.bT = -26 * s;
+      T.fK = 4 + 34 * Math.max(0, c2);
+      T.bK = 4 + 34 * Math.max(0, -c2);
+      T.fA = 6 - 4 * s; T.fE = 36;
+      T.bA = 22 * s; T.bE = 24;
+    } else {
+      // Idle with slow breathing
+      const br = Math.sin(p.animT * 0.08);
+      T.lean = br * 0.3; T.bob = br * 0.4;
+      T.fT = 2; T.fK = 3; T.bT = -3; T.bK = 5;
+      T.fA = 6 + br * 1.5; T.fE = 34;
+      T.bA = -8; T.bE = 20;
+    }
+    return T;
+  }
+
+  // Ease pose toward target. Also records the throw angle from the aim vector.
+  function updatePose() {
+    const a = aimVector();
+    player.aimA = toDeg(Math.atan2(Math.abs(a.nx), a.ny));
+    const T = poseTarget();
+    for (const k of POSE_KEYS) player.pose[k] += (T[k] - player.pose[k]) * 0.5;
+  }
 
   const ROBBER_ROWS = [
     '....bbbbbb....',
@@ -543,7 +732,8 @@
   function resetGame() {
     player = {
       x: 40, y: GROUND, vx: 0, vy: 0, kb: 0, onGround: true, facing: 1,
-      walkT: 0, throwPose: 0, aimNx: 1, aimNy: 0,
+      walkT: 0, animT: 0, landT: 0, wasOnGround: true,
+      throwF: -1, aimA: 0, pose: { ...POSE_START },
     };
     robbers = [];
     boards = [];
@@ -658,7 +848,12 @@
     }
   }
 
-  function throwBoard() {
+  function startThrow() {
+    player.throwF = 0;
+    throwCooldown = THROW_COOLDOWN_FRAMES;
+  }
+
+  function launchBoard() {
     const a = aimVector();
     const vx = a.nx * THROW_SPEED + player.vx * 0.5;
     const vy = a.ny * THROW_SPEED;
@@ -670,7 +865,6 @@
       life: 0,
     });
     if (boards.length > MAX_BOARDS) boards.shift();
-    player.throwPose = 10;
   }
 
   function killRobber(r) {
@@ -791,8 +985,6 @@
     if (mouse.inside) {
       const aim = aimVector();
       if (Math.abs(aim.dx) > 3) player.facing = Math.sign(aim.dx);
-      player.aimNx = aim.nx;
-      player.aimNy = aim.ny;
     }
 
     const move = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
@@ -816,14 +1008,20 @@
     moveVertical();
     coyote = player.onGround ? COYOTE_FRAMES : Math.max(0, coyote - 1);
     if (player.onGround && move) player.walkT += 0.35;
+    if (player.onGround && !player.wasOnGround) player.landT = 8;
+    player.wasOnGround = player.onGround;
+    if (player.landT > 0) player.landT--;
+    player.animT++;
 
     if (throwCooldown > 0) throwCooldown--;
-    if (throwQueued && throwCooldown === 0) {
-      throwBoard();
-      throwCooldown = THROW_COOLDOWN_FRAMES;
-    }
+    if (throwQueued && throwCooldown === 0 && player.throwF < 0) startThrow();
     throwQueued = false;
-    if (player.throwPose > 0) player.throwPose--;
+    if (player.throwF >= 0) {
+      if (player.throwF === THROW_RELEASE) launchBoard();
+      player.throwF++;
+      if (player.throwF > 15) player.throwF = -1;
+    }
+    updatePose();
 
     updateBoards();
     updateRobbers();
@@ -887,43 +1085,35 @@
 
   function drawSurfer(cam) {
     if (state.invuln > 0 && Math.floor(state.invuln / 4) % 2 === 0) return;
+    const P = player.pose;
     const cx = Math.round(player.x + 7 - cam);
     const fy = Math.round(player.y);
-    const walking = player.onGround && Math.abs(player.vx) > 0.1;
-    const stride = walking ? Math.round(Math.sin(player.walkT) * 2.5) : 0;
-    const leftX = player.onGround ? -4 + stride : -5;
-    const rightX = player.onGround ? -stride : 1;
+
+    // Feet sit at local y = -2 regardless of pose. The lowest ankle sets the hip height.
+    const fLeg = legOffsets(2, P.fT, P.fK);
+    const bLeg = legOffsets(-2, P.bT, P.bK);
+    const hipY = Math.round(-2 - Math.max(fLeg.ay, bLeg.ay) + P.bob);
+    const shoulderY = hipY - 18;
+    const nearSh = { x: 5 + P.lean * 0.8, y: shoulderY };
+    const farSh = { x: -5 + P.lean * 0.8, y: shoulderY };
+    const hand = armPoints(nearSh.x, nearSh.y, P.fA, P.fE);
 
     ctx.save();
     ctx.translate(cx, fy);
     ctx.scale(player.facing, 1);
 
-    // Jeans and sandals
-    fr(ctx, leftX, -18, 5, 16, COL.jeans);
-    fr(ctx, leftX, -18, 1, 16, COL.jeansDark);
-    fr(ctx, leftX + 3, -14, 1, 10, COL.jeansLight);
-    fr(ctx, rightX, -18, 5, 16, COL.jeans);
-    fr(ctx, rightX, -18, 1, 16, COL.jeansDark);
-    fr(ctx, rightX + 3, -14, 1, 10, COL.jeansLight);
-    fr(ctx, leftX - 1, -2, 7, 2, COL.sandal);
-    fr(ctx, rightX - 1, -2, 7, 2, COL.sandal);
+    // Far side first, so the near side draws over it
+    drawArm(ctx, farSh.x, farSh.y, P.bA, P.bE, SK_FAR);
+    drawLeg(ctx, -2, hipY, P.bT, P.bK, FAR_JEANS);
+    drawLeg(ctx, 2, hipY, P.fT, P.fK, NEAR_JEANS);
+    drawTorso(ctx, hipY - 20, P.lean);
+    ctx.drawImage(headImg, Math.round(P.lean) - 6, hipY - 30);
 
-    // Shirtless upper body and curly blond hair
-    ctx.drawImage(surferTop, -7, -38);
+    // Board stays in hand until the release frame
+    const inRelease = player.throwF >= THROW_RELEASE && player.throwF < THROW_RELEASE + 4;
+    if (!inRelease) drawBoardInHand(ctx, hand.hx);
+    drawArm(ctx, nearSh.x, nearSh.y, P.fA, P.fE, SK);
 
-    // Surfboard held upright in front
-    fr(ctx, 8, -36, 4, 32, COL.board);
-    fr(ctx, 9, -36, 1, 32, '#ffffff');
-    fr(ctx, 8, -30, 3, 2, '#ffffff');
-    fr(ctx, 8, -5, 4, 2, '#222222');
-    fr(ctx, 7, -24, 3, 3, COL.skin);
-
-    // Throwing arm points at the aim direction
-    if (player.throwPose > 0) {
-      const lx = player.aimNx * player.facing;
-      const ly = player.aimNy;
-      for (let t = 0; t <= 10; t++) fr(ctx, 5 + lx * t, -30 + ly * t, 3, 3, COL.skin);
-    }
     ctx.restore();
   }
 
@@ -1004,7 +1194,7 @@
   buildMountains(mountainLayer.getContext('2d'));
   const cityLayer = makeLayer(SEG, H);
   buildCity(cityLayer.getContext('2d'));
-  const surferTop = spriteCanvas(SURF_ROWS, SURF_PAL);
+  const headImg = makeSprite(HEAD_ROWS, HEAD_PAL);
   const robberTop = spriteCanvas(ROBBER_ROWS, ROBBER_PAL);
   const heartImg = spriteCanvas(HEART_ROWS, { X: '#e0484f' });
 
