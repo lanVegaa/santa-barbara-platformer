@@ -11,7 +11,7 @@ app.get('/', (c) => {
       <h1>Santa Barbara Surf Platformer</h1>
       <canvas id="game" width={480} height={270} tabIndex={0}></canvas>
       <p id="controls">A / D move · W or Space jump · Mouse aim · Left click throw surfboard (0.25s cooldown) · Stop the robber waves</p>
-      <script src="/static/game.js"></script>
+      <script src="/static/game.js?v=3"></script>
     </main>
   )
 })
