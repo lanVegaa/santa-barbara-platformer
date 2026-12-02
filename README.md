@@ -2,17 +2,23 @@
 
 ## Project Overview
 - **Name**: webapp (repo: santa-barbara-platformer)
-- **Goal**: A 2D pixel-art side-scrolling platformer set on a repeating Santa Barbara State Street block, where a surfer can throw his board.
+- **Goal**: A pixel-art side-scrolling game on a repeating State Street block. The surfer throws his board at robbers who run in waves.
 - **Features**:
-  - Side-view surfer with run, jump, and board throw
-  - Repeating street tile (shops, awnings, palms, heaters, café tables, sidewalk brick)
+  - Side-view surfer with run, jump, and mouse-aimed board throw
+  - Board physics: the throw follows the mouse direction, then bounces and spins
+  - Robber waves of 4 to 7, which get faster and come more often as waves go on
+  - Three lives with brief invulnerability after a hit
+  - Score (robbers stopped) and wave counter
+  - Detailed pixel city: Spanish stucco and tile roofs, peach arcades, cafés with umbrellas and patio heaters, bookstore, Old Town clock tower, blue banner, string lights, palms, sycamores, lamps, brick sidewalk
   - Parallax mountain backdrop
-  - Throw cooldown HUD bar (0.25 s)
+  - Throw cooldown bar (0.25 s) and aim reticle with a dotted trajectory preview
 
 ## Controls
 - **A / D**: move left / right
-- **W or Space**: jump (short input buffer and coyote time for responsive jumps)
-- **Left click**: throw surfboard. The board flies forward, bounces, and spins. A 0.25 s cooldown applies before the next throw.
+- **W or Space**: jump (short input buffer and coyote time)
+- **Mouse**: aim. The surfer faces the cursor and the board follows the aim line.
+- **Left click**: throw the surfboard. A 0.25 s cooldown applies before the next throw.
+- **R, click, or Space**: restart after a game over
 
 ## URLs
 - **Local dev**: http://localhost:3000/
@@ -22,25 +28,25 @@
 ## Project Structure
 - `src/index.tsx`: Hono route that renders the page and canvas
 - `src/renderer.tsx`: JSX HTML shell
-- `public/static/game.js`: game loop, physics, input, rendering (canvas, no dependencies)
+- `public/static/game.js`: game loop, physics, AI, input, and procedural pixel art (canvas, no dependencies)
 - `public/static/style.css`: page and canvas styling
 
 ## Data Architecture
 - **Data Models**: None. All state lives in memory in the browser.
-- **Storage Services**: None required.
+- **Storage Services**: None. No high scores are saved yet.
 
 ## Features Not Yet Implemented
-- Enemies, collectibles, or a goal/score system
+- Saved high scores
 - Multiple levels or a scrolling end point
 - Board retrieval after a throw (the board is currently always in hand)
-- Art based directly on the reference photo (the sprite is a simple placeholder)
-- Named shop signs from the street reference
+- Sprites traced directly from the reference photos. The city is drawn procedurally in the style of those photos.
+- Mobile touch controls
 
 ## Recommended Next Steps
-1. Replace the placeholder sprite with a hand-drawn pixel sprite of the reference surfer
-2. Add obstacles and collectibles (wax bars, bells) for gameplay goals
-3. Add a mobile touch layout
-4. Add a title screen and a pause key
+1. Hand-pixel the surfer and robber sprites at higher resolution
+2. Add a title screen and a pause key
+3. Add high-score storage (D1 for the hosted version)
+4. Add touch controls for mobile
 
 ## Deployment
 - **Platform**: Cloudflare Pages (Hono + Vite build)

@@ -1,314 +1,625 @@
 // Santa Barbara State Street - surf platformer
-// Internal resolution 320x180, scaled up with pixelated rendering.
+// Internal resolution 480x270, displayed at 2x with pixelated rendering.
 (() => {
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = false;
 
-  const W = 320;
-  const H = 180;
-  const GROUND = 150;          // y of the sidewalk surface
-  const TILE = 320;            // scenery and platforms repeat every TILE pixels
-  const GRAVITY = 0.28;
-  const MAX_FALL = 5.5;
-  const RUN_SPEED = 1.5;
-  const JUMP_VELOCITY = -5.4;
+  // ---------- constants ----------
+  const W = 480;
+  const H = 270;
+  const GROUND = 212;          // sidewalk surface
+  const SEG = 960;             // the city repeats every SEG px (two blocks)
+  const STEP = 1000 / 60;
+  const S = 1.5;               // physics scale relative to the 320x180 prototype
+
+  const GRAVITY = 0.28 * S;
+  const MAX_FALL = 5.5 * S;
+  const RUN_SPEED = 1.5 * S;
+  const JUMP_VELOCITY = -5.4 * S;
   const JUMP_BUFFER_FRAMES = 6;
   const COYOTE_FRAMES = 5;
-  const THROW_COOLDOWN_FRAMES = 15; // 0.25 s at 60 FPS
-  const MAX_BOARDS = 6;
-  const STEP = 1000 / 60;
+  const THROW_COOLDOWN_FRAMES = 15;   // 0.25 s at 60 FPS
+  const THROW_SPEED = 4.4 * S;
+  const BOARD_GRAVITY = 0.18 * S;
+  const MAX_BOARDS = 8;
+  const MAX_LIVES = 3;
+  const INVULN_FRAMES = 90;
+  const CAM_LEAD = 170;
 
-  const JEANS = '#3b6ea8';
-  const JEANS_SHADE = '#244a78';
-  const SANDAL = '#3a2a20';
-  const BOARD = '#1f6fd1';
-  const SKIN = '#e0a074';
+  const COL = {
+    jeans: '#3b6ea8',
+    jeansDark: '#244a78',
+    jeansLight: '#5b8bc4',
+    sandal: '#3a2a20',
+    board: '#1f6fd1',
+    skin: '#e0a074',
+    robberPants: '#2a2a35',
+    robberShoe: '#0d0d0d',
+  };
 
-  // Walkable surfaces, positioned inside one TILE-wide section.
+  // Platforms in one SEG-wide section. Standing height is p.y.
   const PLATFORMS = [
-    { type: 'awning',  x: 10,  y: 112, w: 90 },
-    { type: 'balcony', x: 120, y: 100, w: 72 },
-    { type: 'planter', x: 136, y: 138, w: 44 },
-    { type: 'awning',  x: 222, y: 112, w: 88 },
-    { type: 'balcony', x: 246, y: 80,  w: 50 },
+    { type: 'awning',  x: 14,  y: 146, w: 92, c1: '#2e7d4f', c2: '#f4f1e8' },
+    { type: 'balcony', x: 150, y: 126, w: 96 },
+    { type: 'planter', x: 296, y: 186, w: 56 },
+    { type: 'awning',  x: 384, y: 146, w: 88, c1: '#c94f5a', c2: '#f7e6d0' },
+    { type: 'awning',  x: 496, y: 150, w: 78, c1: '#2e7d4f', c2: '#f4f1e8' },
+    { type: 'planter', x: 648, y: 186, w: 52 },
+    { type: 'balcony', x: 706, y: 126, w: 104 },
+    { type: 'awning',  x: 842, y: 146, w: 92, c1: '#8b2d3a', c2: '#f0e6d2' },
   ];
 
-  const BUILDINGS = [
-    { x: 0,   w: 106, wall: '#f1e6cf', label: 'SURF' },
-    { x: 106, w: 108, wall: '#e8d4ae', label: 'CAFE' },
-    { x: 214, w: 106, wall: '#f6efe0', label: 'BOOKS' },
+  // ---------- helpers ----------
+  // Seeded RNG for decoration so the city looks the same every load.
+  let rngState = 20260;
+  function rnd() {
+    rngState = (rngState + 0x6d2b79f5) | 0;
+    let t = Math.imul(rngState ^ (rngState >>> 15), 1 | rngState);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+
+  const fr = (c, x, y, w, h, color) => {
+    c.fillStyle = color;
+    c.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  };
+  const makeLayer = (w, h) => {
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    return cv;
+  };
+  const shade = (hex, amt) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+    const f = (v) => Math.max(0, Math.min(255, v + amt));
+    return `rgb(${f(r)},${f(g)},${f(b)})`;
+  };
+  const speckle = (c, x, y, w, h, color, density) => {
+    c.fillStyle = color;
+    const n = Math.round(w * h * density);
+    for (let i = 0; i < n; i++) c.fillRect(Math.round(x + rnd() * w), Math.round(y + rnd() * h), 1, 1);
+  };
+  const blob = (c, cx, cy, r, color) => {
+    c.fillStyle = color;
+    for (let dy = -Math.round(r); dy <= Math.round(r); dy++) {
+      const half = Math.round(Math.sqrt(Math.max(0, r * r - dy * dy)));
+      c.fillRect(Math.round(cx - half), Math.round(cy + dy), half * 2, 1);
+    }
+  };
+  const spriteCanvas = (rows, pal) => {
+    const width = 16;
+    const cv = makeLayer(width, rows.length);
+    const cc = cv.getContext('2d');
+    rows.forEach((row, y) => {
+      const padded = row.padEnd(width, '.');
+      for (let x = 0; x < width; x++) {
+        const col = pal[padded[x]];
+        if (col) fr(cc, x, y, 1, 1, col);
+      }
+    });
+    return cv;
+  };
+
+  function solidsAround(a, b) {
+    const out = [];
+    const k0 = Math.floor(a / SEG) - 1;
+    const k1 = Math.floor(b / SEG) + 1;
+    for (let k = k0; k <= k1; k++) {
+      for (const p of PLATFORMS) out.push({ x: k * SEG + p.x, y: p.y, w: p.w });
+    }
+    return out;
+  }
+
+  function landingSolid(x, prevY, y) {
+    for (const s of solidsAround(x - 6, x + 6)) {
+      if (x + 6 > s.x && x - 6 < s.x + s.w && prevY + 3 <= s.y && y + 3 >= s.y) return s;
+    }
+    return null;
+  }
+
+  // ---------- architecture primitives ----------
+  function facade(c, x, w, top, wall, trim) {
+    fr(c, x, top, w, GROUND - top, wall);
+    speckle(c, x, top + 4, w, GROUND - top - 4, shade(wall, -22), 0.05);
+    speckle(c, x, top + 4, w, GROUND - top - 4, shade(wall, 12), 0.03);
+    fr(c, x, GROUND - 8, w, 8, shade(wall, -38));
+    fr(c, x, top, w, 3, trim);
+    fr(c, x, top + 3, w, 2, shade(trim, -30));
+  }
+
+  function tileRoof(c, x, y, w) {
+    fr(c, x, y, w, 8, '#a94a34');
+    for (let i = x; i < x + w; i += 5) fr(c, i, y, 1, 8, '#6e2c1f');
+    for (let i = x + 2; i < x + w; i += 5) fr(c, i, y + 1, 1, 2, '#d9775a');
+    fr(c, x, y + 8, w, 2, '#6e2c1f');
+  }
+
+  // Arched Spanish-style window with a stone surround.
+  function arch(c, x, y, w, h, glass = '#8fc6e0') {
+    fr(c, x - 2, y - 2, w + 4, h + 4, '#efe6d2');
+    fr(c, x, y, w, h, '#3d2716');
+    const iw = w - 4;
+    const ih = h - 4;
+    const steps = [3, 2, 1];
+    for (let r = 0; r < ih; r++) {
+      const inset = r < steps.length ? steps[r] : 0;
+      const col = r < ih * 0.5 ? glass : shade(glass, -35);
+      fr(c, x + 2 + inset, y + 2 + r, iw - inset * 2, 1, col);
+    }
+    fr(c, x + Math.floor(w / 2), y + 2, 1, ih, '#3d2716');
+    fr(c, x + 2, y + 2 + Math.floor(ih * 0.55), iw, 1, '#3d2716');
+    fr(c, x + 4, y + 5, 1, Math.floor(ih * 0.35), '#eaf8ff');
+  }
+
+  // Rectangular shop window with mullion and sill.
+  function win(c, x, y, w, h, glass = '#8fc6e0') {
+    fr(c, x - 2, y - 2, w + 4, h + 4, '#efe6d2');
+    fr(c, x, y, w, h, '#3d2716');
+    fr(c, x + 2, y + 2, w - 4, h - 4, glass);
+    fr(c, x + 2, y + 2, w - 4, Math.floor((h - 4) * 0.4), shade(glass, 25));
+    fr(c, x + Math.floor(w / 2), y + 2, 1, h - 4, '#3d2716');
+    fr(c, x + 2, y + Math.floor(h / 2), w - 4, 1, '#3d2716');
+    fr(c, x + 3, y + h + 1, w - 2, 2, '#c9bca0');
+  }
+
+  function sign(c, x, y, w, text, bg, fg) {
+    fr(c, x, y, w, 12, bg);
+    fr(c, x, y, w, 1, shade(bg, 30));
+    c.font = 'bold 8px monospace';
+    c.textAlign = 'left';
+    c.fillStyle = fg;
+    c.fillText(text, x + 4, y + 9);
+  }
+
+  function stringLights(c, x1, x2, y, sag) {
+    for (let x = x1; x <= x2; x++) {
+      const t = (x - x1) / (x2 - x1);
+      const yy = Math.round(y + sag * 4 * t * (1 - t));
+      fr(c, x, yy, 1, 1, '#2a2a2a');
+      if ((x - x1) % 9 === 0) {
+        blob(c, x, yy + 2, 3, 'rgba(255,214,120,0.25)');
+        fr(c, x, yy + 2, 2, 2, '#ffe08a');
+      }
+    }
+  }
+
+  function umbrella(c, x, base, c1, c2) {
+    fr(c, x, base - 46, 1, 46, '#222');
+    for (let dy = 0; dy < 11; dy++) {
+      const half = 3 + Math.round(dy * 1.9);
+      const y = base - 48 + dy;
+      for (let sx = -half; sx < half; sx += 4) {
+        fr(c, x + sx, y, 4, 1, Math.floor((sx + half) / 4) % 2 ? c2 : c1);
+      }
+    }
+    fr(c, x - 1, base - 49, 3, 2, '#222');
+    fr(c, x - 7, base - 20, 15, 2, '#f4f1ea');
+    fr(c, x, base - 18, 1, 18, '#222');
+    fr(c, x - 9, base - 12, 5, 2, '#222');
+    fr(c, x - 9, base - 22, 1, 10, '#222');
+    fr(c, x + 6, base - 12, 5, 2, '#222');
+    fr(c, x + 10, base - 22, 1, 10, '#222');
+  }
+
+  function fence(c, x, len) {
+    fr(c, x, GROUND - 20, len, 2, '#171717');
+    fr(c, x, GROUND - 6, len, 1, '#171717');
+    for (let i = 0; i < len; i += 4) {
+      fr(c, x + i, GROUND - 22, 1, 18, '#1a1a1a');
+      fr(c, x + i, GROUND - 22, 2, 1, '#2d2d2d');
+    }
+  }
+
+  function lamp(c, x) {
+    fr(c, x - 1, GROUND - 74, 3, 74, '#1d1d1d');
+    fr(c, x - 4, GROUND - 4, 9, 4, '#1d1d1d');
+    fr(c, x - 4, GROUND - 82, 9, 2, '#1d1d1d');
+    fr(c, x - 3, GROUND - 80, 7, 6, '#2b2b2b');
+    fr(c, x - 2, GROUND - 79, 5, 4, '#ffe29a');
+    blob(c, x, GROUND - 77, 16, 'rgba(255,220,140,0.14)');
+  }
+
+  // Green Old Town clock on an ornate pole, like the reference photo.
+  function clockTower(c, x) {
+    const base = GROUND;
+    fr(c, x - 2, base - 80, 5, 80, '#1f3a2e');
+    fr(c, x - 6, base - 6, 13, 6, '#1f3a2e');
+    fr(c, x - 23, base - 100, 47, 16, '#efe2b8');
+    fr(c, x - 23, base - 100, 47, 2, '#1f3a2e');
+    c.font = 'bold 8px monospace';
+    c.fillStyle = '#1f3a2e';
+    c.fillText('OLD TOWN', x - 19, base - 89);
+    const cy = base - 66;
+    c.fillStyle = '#1f3a2e';
+    c.beginPath();
+    c.arc(x + 0.5, cy, 14, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = '#fff6df';
+    c.beginPath();
+    c.arc(x + 0.5, cy, 11.5, 0, Math.PI * 2);
+    c.fill();
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      fr(c, x + 0.5 + Math.cos(a) * 9.5, cy + Math.sin(a) * 9.5, 1, 1, '#1b1b1b');
+    }
+    c.strokeStyle = '#1b1b1b';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(x + 0.5, cy);
+    c.lineTo(x + 0.5, cy - 7);
+    c.moveTo(x + 0.5, cy);
+    c.lineTo(x + 5, cy + 2);
+    c.stroke();
+  }
+
+  function palm(c, x, base, height, lean) {
+    for (let i = 0; i < height; i++) {
+      const t = i / height;
+      const tx = Math.round(x + lean * t * t * 16);
+      fr(c, tx, base - i, 4, 1, i % 6 === 0 ? '#5c3b22' : '#8a5f36');
+      fr(c, tx + 3, base - i, 1, 1, '#4a2f1b');
+    }
+    const topX = x + lean * 16;
+    const topY = base - height;
+    const fronds = [[-1, -0.35], [-0.8, -0.8], [-0.3, -1], [0.3, -1], [0.8, -0.8], [1, -0.35], [-1, 0.1], [1, 0.1]];
+    for (const [dx, dy] of fronds) {
+      for (let t = 1; t <= 22; t++) {
+        const px = topX + dx * t;
+        const py = topY + dy * t * 0.8 + t * t * 0.045;
+        const col = t > 14 ? '#58b15a' : t > 7 ? '#3f9b4a' : '#2a6f35';
+        fr(c, px, py, 2, 1, col);
+        if (t % 3 === 0) fr(c, px, py + 1, 1, 2, '#245f2c');
+      }
+    }
+    fr(c, topX, topY, 3, 3, '#4a3218');
+  }
+
+  function sycamore(c, x, base, r) {
+    fr(c, x - 2, base - r, 5, r, '#6b4a2e');
+    fr(c, x - 2, base - r, 1, r, '#4f3520');
+    blob(c, x, base - r - 6, r, '#2d6b33');
+    blob(c, x - r * 0.45, base - r - 2, r * 0.7, '#3f8a40');
+    blob(c, x + r * 0.5, base - r - 1, r * 0.65, '#3a7d3c');
+    blob(c, x - r * 0.2, base - r - 12, r * 0.55, '#62a84f');
+    for (let i = 0; i < r * 6; i++) {
+      fr(c, x + (rnd() - 0.5) * r * 2, base - r - 6 + (rnd() - 0.5) * r * 1.6, 1, 1, '#8fcf6a');
+    }
+  }
+
+  function drawPlatform(c, p) {
+    if (p.type === 'awning') {
+      const stripe = 6;
+      for (let x = 0; x < p.w; x += stripe) {
+        const col = (x / stripe) % 2 ? p.c2 : p.c1;
+        fr(c, p.x + x, p.y, stripe, 9, col);
+        fr(c, p.x + x, p.y + 9, stripe, 2, shade(col, -14));
+        if ((x / stripe) % 2 === 0) fr(c, p.x + x + 1, p.y + 11, 4, 1, shade(p.c1, -10));
+      }
+      fr(c, p.x, p.y, p.w, 1, shade(p.c1, 40));
+      fr(c, p.x + 2, p.y + 13, p.w - 4, 2, 'rgba(0,0,0,0.18)');
+    } else if (p.type === 'balcony') {
+      fr(c, p.x, p.y, p.w, 4, '#d8c7a2');
+      fr(c, p.x, p.y + 4, p.w, 3, '#9c8b6e');
+      fr(c, p.x - 1, p.y - 12, p.w + 2, 2, '#1b1b1b');
+      for (let x = 0; x <= p.w; x += 4) fr(c, p.x + x, p.y - 12, 1, 12, '#1b1b1b');
+      for (let x = 2; x < p.w; x += 8) fr(c, p.x + x, p.y - 6, 1, 5, '#1b1b1b');
+    } else if (p.type === 'planter') {
+      fr(c, p.x, p.y + 6, p.w, GROUND - p.y - 6, '#8a5a3b');
+      fr(c, p.x, p.y + 6, p.w, 2, '#6b4226');
+      fr(c, p.x + 3, p.y + 12, p.w - 6, 3, '#c8564b');
+      for (let x = 4; x < p.w; x += 8) blob(c, p.x + x, p.y, 5, '#3f7d3a');
+      for (let x = 6; x < p.w; x += 14) fr(c, p.x + x, p.y - 3, 2, 2, '#ff6b8a');
+    }
+  }
+
+  // Stainless patio heater with a mushroom head, as in the State Street patios.
+  function patioHeater(c, x) {
+    fr(c, x - 1, GROUND - 58, 3, 58, '#4a4f58');
+    fr(c, x - 4, GROUND - 4, 9, 4, '#2d3038');
+    fr(c, x - 7, GROUND - 62, 15, 3, '#b8c0c9');
+    fr(c, x - 7, GROUND - 62, 15, 1, '#e8edf2');
+    fr(c, x - 3, GROUND - 58, 7, 4, '#8a929c');
+    blob(c, x, GROUND - 52, 9, 'rgba(255,170,70,0.10)');
+  }
+
+  // Blue banner on a pole, like the hanging flag in the Old Town photo.
+  function banner(c, x) {
+    fr(c, x, GROUND - 96, 1, 96, '#2b2b2b');
+    fr(c, x + 1, GROUND - 92, 12, 22, '#1f5fb8');
+    fr(c, x + 1, GROUND - 92, 12, 2, '#f4e3a1');
+    fr(c, x + 5, GROUND - 84, 4, 8, '#f4f1ea');
+    fr(c, x + 3, GROUND - 74, 8, 4, '#d94a3a');
+  }
+
+  function sidewalk(c) {
+    fr(c, 0, GROUND, SEG, H - GROUND, '#d9a27a');
+    fr(c, 0, GROUND, SEG, 2, '#f7d3ab');
+    fr(c, 0, GROUND + 2, SEG, 2, '#9c6843');
+    for (let row = 0; row < 8; row++) {
+      const y = GROUND + 6 + row * 7;
+      fr(c, 0, y, SEG, 1, '#b57a55');
+      for (let x = (row % 2) * 9; x < SEG; x += 18) fr(c, x, y, 1, 7, '#b57a55');
+      for (let x = (row % 2) * 9 + 9; x < SEG; x += 18) fr(c, x + 2, y + 2, 4, 1, '#e7b58a');
+    }
+  }
+
+  // ---------- pre-rendered layers ----------
+  function buildSky(c) {
+    const g = c.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, '#4f9fd6');
+    g.addColorStop(0.55, '#b9e2f5');
+    g.addColorStop(1, '#fbe0b5');
+    c.fillStyle = g;
+    c.fillRect(0, 0, W, H);
+    blob(c, 400, 40, 26, 'rgba(255,250,220,0.35)');
+    for (const [x, y, r] of [[90, 40, 12], [110, 36, 14], [130, 42, 10], [300, 28, 9], [320, 31, 11]]) {
+      blob(c, x, y, r, 'rgba(255,255,255,0.85)');
+    }
+  }
+
+  function buildMountains(c) {
+    const layers = [
+      { base: 92, amp: 12, col: '#b4a8d8' },
+      { base: 124, amp: 8, col: '#7f8fbf' },
+    ];
+    for (const L of layers) {
+      for (let x = 0; x < SEG; x++) {
+        const t = (x / SEG) * Math.PI * 2 * 3;
+        const h = Math.round(
+          L.base + L.amp * Math.sin(t) + 0.4 * L.amp * Math.sin(2 * t + 1.3) + 0.2 * L.amp * Math.sin(5 * t + 0.4)
+        );
+        fr(c, x, h, 1, H - h, L.col);
+      }
+    }
+  }
+
+  function buildCity(c) {
+    // Block A (x 0..480)
+    // 1. Spanish white stucco, red tile roof, boutique
+    facade(c, 0, 118, 42, '#f3ebdb', '#d8c7a2');
+    tileRoof(c, -2, 34, 122);
+    arch(c, 12, 68, 26, 44);
+    arch(c, 70, 68, 26, 44);
+    sign(c, 14, 122, 90, 'BOUTIQUE', '#1b1b1b', '#f4e3a1');
+    arch(c, 50, 156, 20, GROUND - 162, '#2d3a44');
+
+    // 2. Peach stucco arcade with iron balcony, grill & bar
+    facade(c, 118, 144, 30, '#efa56c', '#c97a45');
+    for (const ax of [130, 164, 198, 232]) arch(c, ax, 66, 22, 40);
+    sign(c, 150, 96, 92, 'GRILL & BAR', '#14110f', '#f4e3a1');
+    arch(c, 128, 150, 24, GROUND - 156, '#f6c97a');
+    arch(c, 200, 150, 24, GROUND - 156, '#f6c97a');
+
+    // 3. Dark wood cafe storefront with tile base
+    facade(c, 282, 90, 50, '#ead9b8', '#7a5a3a');
+    fr(c, 282, 124, 90, GROUND - 130, '#3b2418');
+    for (let i = 0; i < 3; i++) {
+      const px = 287 + i * 29;
+      fr(c, px, 130, 24, 62, '#f0b060');
+      fr(c, px, 130, 24, 8, '#ffd38a');
+      fr(c, px + 4, 150, 5, 14, '#5a3a22');
+      fr(c, px + 14, 146, 6, 18, '#6b4a2e');
+      fr(c, px + 11, 130, 2, 62, '#3b2418');
+    }
+    for (let i = 0; i < 90; i += 6) fr(c, 282 + i, GROUND - 14, 5, 14, (i / 6) % 2 ? '#3f5a4c' : '#1f2e28');
+    sign(c, 296, 100, 62, 'CAFE', '#2d1d14', '#f4e3a1');
+    stringLights(c, 300, 372, 58, 5);
+
+    // 4. Sand stucco with pink awning and outdoor dining
+    facade(c, 372, 108, 40, '#e6cc9c', '#b89a68');
+    arch(c, 386, 82, 22, 40);
+    arch(c, 428, 82, 22, 40);
+    fr(c, 384, 158, 84, GROUND - 164, '#3e4f5a');
+    fr(c, 384, 158, 84, 6, '#2a363e');
+    fr(c, 386, 166, 80, 2, '#7fa6bb');
+    fence(c, 380, 96);
+    patioHeater(c, 398);
+    patioHeater(c, 470);
+    patioHeater(c, 868);
+    banner(c, 712);
+
+    // Block B (x 480..960)
+    // 5. Bookstore with green awning
+    facade(c, 480, 100, 36, '#f4efe4', '#9b9284');
+    sign(c, 492, 118, 76, 'BOOKS', '#1e5a3d', '#f4efe4');
+    win(c, 492, 84, 36, 28);
+    win(c, 534, 84, 34, 28);
+    fr(c, 492, 158, 76, GROUND - 164, '#33464f');
+    arch(c, 550, 150, 22, GROUND - 156, '#2d3a44');
+
+    // 6. White Spanish block with red tile roof
+    facade(c, 580, 120, 40, '#f5efe2', '#d8c9ab');
+    tileRoof(c, 578, 34, 124);
+    for (const wx of [592, 626, 660]) arch(c, wx, 72, 24, 44);
+    arch(c, 618, 156, 22, GROUND - 162, '#2d3a44');
+    sign(c, 592, 124, 86, 'STATE ST', '#1b1b1b', '#f4e3a1');
+    stringLights(c, 600, 690, 60, 7);
+
+    // 7. Second orange stucco arcade with iron balcony
+    facade(c, 700, 130, 30, '#efa56c', '#c97a45');
+    for (const ax of [712, 744, 776]) arch(c, ax, 66, 22, 40);
+    sign(c, 716, 96, 92, 'PLAZA BAR', '#14110f', '#f4e3a1');
+    arch(c, 712, 150, 24, GROUND - 156, '#f6c97a');
+    arch(c, 790, 150, 24, GROUND - 156, '#f6c97a');
+
+    // 8. Cream cafe with red umbrellas
+    facade(c, 830, 130, 36, '#efe2c6', '#b59a6a');
+    arch(c, 842, 82, 22, 40);
+    arch(c, 880, 82, 22, 40);
+    arch(c, 918, 82, 22, 40);
+    fr(c, 842, 158, 96, GROUND - 164, '#3e4f5a');
+
+    // Sidewalk, then platforms, then street furniture and trees
+    sidewalk(c);
+    for (const p of PLATFORMS) drawPlatform(c, p);
+
+    clockTower(c, 268);
+    umbrella(c, 404, GROUND, '#c94f5a', '#f7e6d0');
+    umbrella(c, 452, GROUND, '#c94f5a', '#f7e6d0');
+    umbrella(c, 866, GROUND, '#8b2d3a', '#f0e6d2');
+    umbrella(c, 924, GROUND, '#8b2d3a', '#f0e6d2');
+    palm(c, 236, GROUND, 96, 0.6);
+    palm(c, 470, GROUND, 110, -0.5);
+    palm(c, 690, GROUND, 104, -0.6);
+    palm(c, 930, GROUND, 96, 0.4);
+    sycamore(c, 60, GROUND, 26);
+    sycamore(c, 340, GROUND, 20);
+    sycamore(c, 640, GROUND, 24);
+    lamp(c, 96);
+    lamp(c, 586);
+    lamp(c, 812);
+  }
+
+  // ---------- sprites ----------
+  const SURF_ROWS = [
+    '...dhhhhhd....',
+    '..dhHhhhHhd...',
+    '.dhHhhhhhHhd..',
+    '.dhhhhhhhhhd..',
+    'dhhkkkkkkkhhd.',
+    'dhkkkkkkkkkhd.',
+    'dhkkekkkkekhd.',
+    'dhkkkkkkkkkhd.',
+    'hhkkkKKkkkKhh.',
+    'hhkkkkmkkkhh..',
+    '.hkkkkkkkkkkh.',
+    '..kkkkkkkkkk..',
+    'KkkkkkkkkkkkkK',
+    'KkkkkkkkkkkkkK',
+    'kkkkkkkkkkkkkk',
+    'kkKkkkkkkkKkkk',
+    'kkkkkkkkkkkkkk',
+    '.kkkkkkkkkkkk.',
+    '.kkkkkkkkkkkk.',
+    '..bbbbbbbbbb..',
   ];
+  const SURF_PAL = {
+    d: '#b87a16', h: '#f2c94c', H: '#ffe9a0', k: COL.skin, K: '#b87850',
+    e: '#1b1b1b', m: '#8a4a3a', b: '#2a2a2a',
+  };
 
-  // Surfer sprite, facing right. 12 x 15 pixels. Legs and board are drawn in code.
-  const PAL = { d: '#c48a1e', h: '#f2c94c', k: SKIN, K: '#b87850', e: '#1b1b1b' };
-  const SPRITE = [
-    '..dhhhhhhd..',
-    '.dhhhhhhhhd.',
-    '.hhhhhhhhhh.',
-    'dhhkkkkkkhhd',
-    'dhkkekkekhhd',
-    'dhkkkkkkkkhd',
-    '.hkkkKKkkkh.',
-    '..hkkkkkkh..',
-    '...kkkkkk...',
-    '.kkkkkkkkkk.',
-    'kKkkkkkkkkKk',
-    'kkkKkkkkKkkk',
-    'kkkKkkkkKkkk',
-    'kkkkKkkKkkkk',
-    '.kkkkKKkkkk.',
-  ].map((r) => r.padEnd(12, '.'));
+  const ROBBER_ROWS = [
+    '....bbbbbb....',
+    '...bbbbbbbb...',
+    '..bbbbbbbbbb..',
+    '.bbbbbbbbbbbb.',
+    '..bkkkkkkkkb..',
+    '..bkyykkyykb..',
+    '..bkkkkkkkkb..',
+    '..bmmmmmmmmb..',
+    '.gggGGgggGggg.',
+    'gggggggggggggg',
+    'gGggggggggggGg',
+    'gGggggggggggGg',
+    'gggggggggggggg',
+    'gGggggggggggGg',
+    '.gggggggggggg.',
+    '..pppppppppp..',
+  ];
+  const ROBBER_PAL = { b: '#151515', k: '#c98f63', y: '#ffffff', m: '#b3262e', g: '#4a4f5c', G: '#353a46', p: COL.robberPants };
 
-  // ---------- state ----------
-  const player = { x: 40, y: GROUND, vx: 0, vy: 0, onGround: true, facing: 1 };
+  const HEART_ROWS = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'];
+
+  // ---------- game state ----------
+  const keys = new Set();
+  const mouse = { x: 0, y: 0, inside: false };
+  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150 };
+  let player;
+  let robbers = [];
   let boards = [];
+  let particles = [];
   let camX = 0;
-  let walkT = 0;
-  let coyote = 0;
-  let jumpBuffer = 0;
   let throwCooldown = 0;
-  let throwPose = 0;
+  let jumpBuffer = 0;
+  let coyote = 0;
   let jumpQueued = false;
   let throwQueued = false;
-  const keys = new Set();
+
+  function camR() {
+    return Math.round(camX);
+  }
+
+  function resetGame() {
+    player = {
+      x: 40, y: GROUND, vx: 0, vy: 0, kb: 0, onGround: true, facing: 1,
+      walkT: 0, throwPose: 0, aimNx: 1, aimNy: 0,
+    };
+    robbers = [];
+    boards = [];
+    particles = [];
+    camX = 0;
+    throwCooldown = 0;
+    jumpBuffer = 0;
+    coyote = 0;
+    jumpQueued = false;
+    throwQueued = false;
+    state.lives = MAX_LIVES;
+    state.score = 0;
+    state.wave = 0;
+    state.over = false;
+    state.invuln = 60;
+    state.banner = '';
+    state.bannerT = 0;
+    state.waveTimer = 150;
+  }
 
   // ---------- input ----------
   addEventListener('keydown', (e) => {
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
     keys.add(e.code);
-    if (e.code === 'KeyW' || e.code === 'Space') jumpQueued = true;
+    if (e.code === 'KeyW' || e.code === 'Space') {
+      jumpQueued = true;
+      if (state.over) resetGame();
+    }
+    if (e.code === 'KeyR' && state.over) resetGame();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
+
+  const toCanvas = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+  };
+  canvas.addEventListener('mousemove', (e) => {
+    const p = toCanvas(e);
+    mouse.x = p.x;
+    mouse.y = p.y;
+    mouse.inside = true;
+  });
+  canvas.addEventListener('mouseleave', () => { mouse.inside = false; });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     e.preventDefault();
     canvas.focus();
+    const p = toCanvas(e);
+    mouse.x = p.x;
+    mouse.y = p.y;
+    mouse.inside = true;
+    if (state.over) {
+      resetGame();
+      return;
+    }
     throwQueued = true;
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // ---------- helpers ----------
-  const rect = (x, y, w, h, c) => {
-    ctx.fillStyle = c;
-    ctx.fillRect(Math.round(x), Math.round(y), w, h);
-  };
-  const label = (t, x, y, c) => {
-    ctx.fillStyle = c;
-    ctx.font = '6px monospace';
-    ctx.fillText(t, Math.round(x), Math.round(y));
-  };
-
-  function solidsAround(a, b) {
-    const out = [];
-    const k0 = Math.floor(a / TILE) - 1;
-    const k1 = Math.floor(b / TILE) + 1;
-    for (let k = k0; k <= k1; k++) {
-      for (const p of PLATFORMS) {
-        out.push({ x: k * TILE + p.x, y: p.y, w: p.w, type: p.type });
-      }
+  // ---------- aiming ----------
+  function aimVector() {
+    const ox = player.x + 7 + player.facing * 6;
+    const oy = player.y - 28;
+    let dx;
+    let dy;
+    if (mouse.inside) {
+      dx = mouse.x + camR() - ox;
+      dy = mouse.y - oy;
+    } else {
+      dx = player.facing;
+      dy = -0.5;
     }
-    return out;
-  }
-
-  // ---------- scenery ----------
-  function drawSky() {
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#5fb6e8');
-    g.addColorStop(0.6, '#bfe6f7');
-    g.addColorStop(1, '#f9d9b0');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
-  }
-
-  // Periodic mountain silhouettes (Santa Ynez range), parallax layers.
-  function drawMountains(cam) {
-    const layers = [
-      { par: 0.2, base: 90, color: '#b7a6d6', amp: 10 },
-      { par: 0.45, base: 110, color: '#8f7fb8', amp: 7 },
-    ];
-    for (const L of layers) {
-      const off = cam * L.par;
-      for (let sx = 0; sx < W; sx++) {
-        const t = ((sx + off) / TILE) * Math.PI * 2;
-        const h = Math.round(L.base + L.amp * Math.sin(t) + 4 * Math.sin(2 * t + 0.7) + 2 * Math.sin(3 * t + 2));
-        rect(sx, h, 1, H - h, L.color);
-      }
-    }
-  }
-
-  function palm(x, base) {
-    for (let i = 0; i <= 46; i++) {
-      const tx = Math.round(x + Math.sin(i * 0.09) * 3);
-      rect(tx, base - i, 1, 1, '#7a5230');
-      rect(tx + 1, base - i, 1, 1, '#5c3b22');
-    }
-    const topX = x + 3;
-    const topY = base - 46;
-    const dirs = [[-1, -0.9], [-1, -0.3], [-0.6, -1], [0.6, -1], [1, -0.3], [1, -0.9]];
-    for (const [dx, dy] of dirs) {
-      for (let i = 1; i <= 9; i++) {
-        const fx = Math.round(topX + dx * i);
-        const fy = Math.round(topY + dy * i + i * i * 0.07);
-        rect(fx, fy, 1, 1, i > 6 ? '#3f9b4a' : '#2f7d3a');
-        rect(fx, fy + 1, 1, 1, '#245f2c');
-      }
-    }
-  }
-
-  function heater(x) {
-    rect(x - 3, 122, 7, 2, 'rgba(255,170,60,0.25)');
-    rect(x, 128, 1, 22, '#333');
-    rect(x - 2, 125, 5, 3, '#555');
-    rect(x - 2, 124, 5, 1, '#ffb347');
-  }
-
-  function cafeTable(x) {
-    for (let j = 0; j < 6; j++) {
-      rect(x + 5 - j, 124 + j, 2 + j * 2, 1, j % 2 ? '#fff' : '#c0392b');
-    }
-    rect(x + 5, 130, 1, 19, '#333');
-    rect(x + 2, 140, 8, 1, '#3b2a1e');
-    rect(x - 6, 143, 4, 1, '#3b2a1e');
-    rect(x - 6, 144, 1, 6, '#3b2a1e');
-    rect(x + 12, 143, 4, 1, '#3b2a1e');
-    rect(x + 15, 144, 1, 6, '#3b2a1e');
-  }
-
-  function drawTile(ox) {
-    for (const b of BUILDINGS) {
-      const x = ox + b.x;
-      rect(x, 22, b.w, GROUND - 22, b.wall);
-      rect(x, 18, b.w, 6, '#b8553a');
-      for (let i = 0; i < b.w; i += 4) rect(x + i, 18, 1, 6, '#8e3d28');
-      rect(x, 24, b.w, 1, '#d9c7a4');
-
-      for (const wx of [10, b.w - 24]) {
-        rect(x + wx, 50, 14, 22, '#5a3b26');
-        rect(x + wx + 2, 52, 10, 18, '#3e5f7a');
-        rect(x + wx + 3, 53, 3, 8, '#9fc3da');
-      }
-
-      rect(x + 6, 104, b.w - 12, 7, '#2b2b2b');
-      label(b.label, x + 9, 110, '#f4e3a1');
-
-      rect(x + 4, 120, b.w - 8, GROUND - 120, '#2f3b45');
-      rect(x + 6, 122, b.w - 12, GROUND - 122, '#d9a25e');
-      const inner = b.w - 12;
-      rect(x + 6 + Math.round(inner / 3), 122, 1, GROUND - 122, '#2f3b45');
-      rect(x + 6 + Math.round((2 * inner) / 3), 122, 1, GROUND - 122, '#2f3b45');
-      rect(x + b.w / 2 - 4, 126, 8, 24, '#6b4226');
-    }
-
-    // Sidewalk with brick pattern
-    rect(ox, GROUND, TILE, H - GROUND, '#d9a27a');
-    rect(ox, GROUND, TILE, 1, '#f5cfa6');
-    rect(ox, GROUND + 1, TILE, 1, '#8a5a3b');
-    for (let row = 0; row < 4; row++) {
-      const y = GROUND + 4 + row * 7;
-      rect(ox, y, TILE, 1, '#b77e5a');
-      for (let i = (row % 2) * 8; i < TILE; i += 16) rect(ox + i, y, 1, 7, '#b77e5a');
-    }
-
-    // Street furniture and trees
-    palm(ox + 106, GROUND);
-    palm(ox + 300, GROUND);
-    heater(ox + 62);
-    heater(ox + 190);
-    cafeTable(ox + 28);
-    cafeTable(ox + 262);
-  }
-
-  function drawPlatform(p, cam) {
-    const x = p.x - cam;
-    if (x > W || x + p.w < 0) return;
-    if (p.type === 'awning') {
-      for (let i = 0; i < p.w; i += 4) {
-        const c = (i / 4) % 2 ? '#f4f4f4' : '#2e8b57';
-        rect(x + i, p.y, 4, 4, c);
-        rect(x + i, p.y + 4, 4, 2, c);
-      }
-      rect(x, p.y + 6, p.w, 1, '#1f5c3a');
-    } else if (p.type === 'balcony') {
-      rect(x, p.y, p.w, 4, '#c8b89a');
-      rect(x, p.y + 4, p.w, 2, '#9c8b6e');
-      rect(x, p.y - 6, p.w, 1, '#2b2b2b');
-      for (let i = 0; i < p.w; i += 4) rect(x + i, p.y - 6, 1, 6, '#2b2b2b');
-    } else if (p.type === 'planter') {
-      rect(x, p.y + 2, p.w, 10, '#8a5a3b');
-      rect(x, p.y + 2, p.w, 1, '#6b4226');
-      for (let i = 0; i < p.w; i += 6) {
-        rect(x + i - 1, p.y - 4, 8, 4, '#3f7d3a');
-        rect(x + i, p.y - 5, 5, 1, '#5aa552');
-      }
-    }
-  }
-
-  function drawBoard(b, cam) {
-    ctx.save();
-    ctx.translate(Math.round(b.x - cam), Math.round(b.y));
-    ctx.rotate(b.angle);
-    rect(-8, -2, 16, 4, BOARD);
-    rect(-8, -1, 16, 1, '#ffffff');
-    rect(6, -2, 2, 4, '#7fb6ff');
-    rect(-2, 2, 4, 2, '#222');
-    ctx.restore();
-  }
-
-  function drawPlayer(cam) {
-    const cx = Math.round(player.x + 5 - cam);
-    const fy = Math.round(player.y);
-    const walking = player.onGround && Math.abs(player.vx) > 0;
-    const stride = walking ? Math.round(Math.sin(walkT) * 2) : 0;
-    const spread = player.onGround ? 0 : 2;
-    const leftX = -4 + stride - spread;
-    const rightX = -stride + spread;
-
-    ctx.save();
-    ctx.translate(cx, fy);
-    ctx.scale(player.facing, 1);
-
-    // Legs and sandals
-    rect(leftX, -10, 4, 9, JEANS);
-    rect(leftX, -10, 1, 9, JEANS_SHADE);
-    rect(rightX, -10, 4, 9, JEANS);
-    rect(rightX, -10, 1, 9, JEANS_SHADE);
-    rect(leftX - 1, -1, 5, 1, SANDAL);
-    rect(rightX - 1, -1, 5, 1, SANDAL);
-
-    // Waistband and belt
-    rect(-5, -11, 10, 2, JEANS);
-    rect(-5, -11, 10, 1, '#222');
-
-    // Shirtless torso and head (sprite)
-    for (let r = 0; r < SPRITE.length; r++) {
-      const row = SPRITE[r];
-      for (let c = 0; c < row.length; c++) {
-        const ch = row[c];
-        if (ch === '.') continue;
-        rect(-6 + c, -26 + r, 1, 1, PAL[ch]);
-      }
-    }
-
-    // Surfboard held upright in front
-    rect(7, -24, 3, 20, BOARD);
-    rect(8, -24, 1, 20, '#ffffff');
-    rect(7, -6, 3, 1, '#222');
-    rect(6, -14, 3, 3, SKIN);
-
-    // Arm extended during throw
-    if (throwPose > 0) rect(5, -18, 7, 2, SKIN);
-
-    ctx.restore();
-  }
-
-  function drawHUD() {
-    const ready = throwCooldown === 0;
-    rect(4, 4, 40, 3, 'rgba(0,0,0,0.45)');
-    const fill = Math.round(40 * (1 - throwCooldown / THROW_COOLDOWN_FRAMES));
-    rect(4, 4, fill, 3, ready ? '#7CFC7C' : '#ffb347');
+    const d = Math.hypot(dx, dy) || 1;
+    return { ox, oy, nx: dx / d, ny: dy / d, dx };
   }
 
   // ---------- simulation ----------
@@ -324,8 +635,8 @@
         player.onGround = true;
         return;
       }
-      for (const s of solidsAround(player.x, player.x + 10)) {
-        if (player.x + 10 > s.x && player.x < s.x + s.w && prevY <= s.y && player.y >= s.y) {
+      for (const s of solidsAround(player.x, player.x + 14)) {
+        if (player.x + 14 > s.x && player.x < s.x + s.w && prevY <= s.y && player.y >= s.y) {
           player.y = s.y;
           player.vy = 0;
           player.onGround = true;
@@ -335,26 +646,44 @@
     }
   }
 
+  function burst(x, y, colA, colB, n = 10) {
+    for (let i = 0; i < n; i++) {
+      particles.push({
+        x, y,
+        vx: (Math.random() - 0.5) * 3,
+        vy: -Math.random() * 2.5,
+        life: 24 + Math.random() * 12,
+        c: Math.random() < 0.5 ? colA : colB,
+      });
+    }
+  }
+
   function throwBoard() {
+    const a = aimVector();
+    const vx = a.nx * THROW_SPEED + player.vx * 0.5;
+    const vy = a.ny * THROW_SPEED;
     boards.push({
-      x: player.x + 5 + player.facing * 9,
-      y: player.y - 14,
-      vx: player.facing * 3.8 + player.vx * 0.5,
-      vy: -2.2,
+      x: a.ox, y: a.oy, vx, vy,
       angle: 0,
-      spin: player.facing * 0.2,
+      spin: (vx >= 0 ? 1 : -1) * 0.2,
       bounces: 0,
       life: 0,
     });
     if (boards.length > MAX_BOARDS) boards.shift();
-    throwPose = 10;
+    player.throwPose = 10;
+  }
+
+  function killRobber(r) {
+    r.alive = false;
+    state.score++;
+    burst(r.x, GROUND - 14, '#4a4f5c', '#c98f63');
   }
 
   function updateBoards() {
     for (const b of boards) {
       b.life++;
       const prevY = b.y;
-      b.vy += 0.18;
+      b.vy += BOARD_GRAVITY;
       b.x += b.vx;
       b.y += b.vy;
       b.vx *= 0.995;
@@ -366,33 +695,111 @@
           b.y = GROUND - 3;
           landed = true;
         } else {
-          for (const s of solidsAround(b.x - 4, b.x + 4)) {
-            if (b.x + 4 > s.x && b.x - 4 < s.x + s.w && prevY + 3 <= s.y && b.y + 3 >= s.y) {
-              b.y = s.y - 3;
-              landed = true;
-              break;
-            }
+          const s = landingSolid(b.x, prevY, b.y);
+          if (s) {
+            b.y = s.y - 3;
+            landed = true;
           }
         }
       }
       if (landed) {
         b.vy = -b.vy * 0.45;
-        if (Math.abs(b.vy) < 0.8) b.vy = 0;
+        if (Math.abs(b.vy) < 0.8 * S) b.vy = 0;
         b.vx *= 0.8;
         b.spin *= 0.6;
         b.bounces++;
       }
+
+      for (const r of robbers) {
+        if (!r.alive || r.delay > 0) continue;
+        if (Math.abs(b.x - r.x) < 10 && b.y > GROUND - 30 && b.y < GROUND + 2) {
+          killRobber(r);
+          b.vx *= 0.7;
+        }
+      }
     }
-    boards = boards.filter(
-      (b) => b.life < 300 && b.bounces < 4 && b.x > camX - 120 && b.x < camX + W + 200
-    );
+    boards = boards.filter((b) => b.life < 300 && b.bounces < 4 && Math.abs(b.x - player.x) < 700);
+  }
+
+  function spawnWave() {
+    state.wave++;
+    const n = 4 + Math.floor(Math.random() * 4); // 4..7 robbers
+    state.banner = `WAVE ${state.wave}`;
+    state.bannerT = 120;
+    for (let i = 0; i < n; i++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      robbers.push({
+        x: player.x + 7 + side * (W / 2 + 40 + Math.random() * 90),
+        dir: -side,
+        speed: (1.1 + Math.random() * 0.6) * S,
+        legT: Math.random() * 6,
+        delay: i * 18 + Math.floor(Math.random() * 14),
+        alive: true,
+      });
+    }
+  }
+
+  function nextWaveFrames() {
+    return Math.max(260, 500 - state.wave * 25) + Math.floor(Math.random() * 90);
+  }
+
+  function updateRobbers() {
+    for (const r of robbers) {
+      if (!r.alive) continue;
+      if (r.delay > 0) {
+        r.delay--;
+        continue;
+      }
+      const px = player.x + 7;
+      r.dir = px >= r.x ? 1 : -1;
+      r.x += r.dir * r.speed;
+      r.legT += r.speed * 0.3;
+      if (Math.abs(px - r.x) > 700) {
+        r.alive = false;
+        continue;
+      }
+      const hitX = player.x + 2 < r.x + 6 && player.x + 12 > r.x - 6;
+      const hitY = player.y > GROUND - 28;
+      if (hitX && hitY && state.invuln === 0) {
+        state.lives--;
+        state.invuln = INVULN_FRAMES;
+        player.kb = -r.dir * 4;
+        r.alive = false;
+        burst(r.x, GROUND - 14, '#4a4f5c', '#b3262e');
+        if (state.lives <= 0) state.over = true;
+      }
+    }
+    robbers = robbers.filter((r) => r.alive);
+  }
+
+  function updateParticles() {
+    for (const p of particles) {
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += 0.15;
+      p.life--;
+    }
+    particles = particles.filter((p) => p.life > 0);
   }
 
   function update() {
+    if (state.over) {
+      updateParticles();
+      return;
+    }
+
+    if (mouse.inside) {
+      const aim = aimVector();
+      if (Math.abs(aim.dx) > 3) player.facing = Math.sign(aim.dx);
+      player.aimNx = aim.nx;
+      player.aimNy = aim.ny;
+    }
+
     const move = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
     player.vx = move * RUN_SPEED;
-    if (move) player.facing = move;
-    player.x = Math.max(0, player.x + player.vx);
+    if (move && !mouse.inside) player.facing = move;
+    player.kb *= 0.85;
+    player.x = Math.max(0, player.x + player.vx + player.kb);
 
     if (jumpQueued) {
       jumpBuffer = JUMP_BUFFER_FRAMES;
@@ -408,8 +815,7 @@
 
     moveVertical();
     coyote = player.onGround ? COYOTE_FRAMES : Math.max(0, coyote - 1);
-
-    if (player.onGround && move) walkT += 0.35;
+    if (player.onGround && move) player.walkT += 0.35;
 
     if (throwCooldown > 0) throwCooldown--;
     if (throwQueued && throwCooldown === 0) {
@@ -417,29 +823,193 @@
       throwCooldown = THROW_COOLDOWN_FRAMES;
     }
     throwQueued = false;
-    if (throwPose > 0) throwPose--;
+    if (player.throwPose > 0) player.throwPose--;
 
     updateBoards();
+    updateRobbers();
+    updateParticles();
 
-    const target = Math.max(0, player.x - 120);
+    if (state.invuln > 0) state.invuln--;
+    if (state.bannerT > 0) state.bannerT--;
+    state.waveTimer--;
+    if (state.waveTimer <= 0) {
+      spawnWave();
+      state.waveTimer = nextWaveFrames();
+    }
+
+    const target = Math.max(0, player.x - CAM_LEAD);
     camX += (target - camX) * 0.2;
   }
 
   // ---------- render ----------
-  function render() {
-    const cam = Math.round(camX);
-    drawSky();
-    drawMountains(cam);
-    const k0 = Math.floor(cam / TILE);
-    const k1 = Math.floor((cam + W) / TILE);
-    for (let k = k0; k <= k1; k++) drawTile(k * TILE - cam);
-    for (const p of solidsAround(cam, cam + W)) drawPlatform(p, cam);
-    for (const b of boards) drawBoard(b, cam);
-    drawPlayer(cam);
-    drawHUD();
+  function drawWrapped(layer, offset) {
+    const o = ((Math.round(offset) % SEG) + SEG) % SEG;
+    ctx.drawImage(layer, -o, 0);
+    ctx.drawImage(layer, SEG - o, 0);
   }
 
+  function drawAimPreview(cam) {
+    const a = aimVector();
+    let x = a.ox;
+    let y = a.oy;
+    let vx = a.nx * THROW_SPEED + player.vx * 0.5;
+    let vy = a.ny * THROW_SPEED;
+    for (let i = 0; i < 70; i++) {
+      vy += BOARD_GRAVITY;
+      const prevY = y;
+      x += vx;
+      y += vy;
+      vx *= 0.995;
+      if (y >= GROUND - 3) break;
+      if (landingSolid(x, prevY, y)) break;
+      if (i % 3 === 0) {
+        fr(ctx, x - cam, y, 2, 2, `rgba(255,255,255,${(0.9 - i / 90).toFixed(2)})`);
+      }
+    }
+  }
+
+  function drawRobber(r, cam) {
+    ctx.save();
+    ctx.translate(Math.round(r.x - cam), GROUND);
+    ctx.scale(r.dir, 1);
+    const sw = Math.round(Math.sin(r.legT) * 3);
+    fr(ctx, -4 + sw, -12, 4, 12, COL.robberPants);
+    fr(ctx, -sw, -12, 4, 12, COL.robberPants);
+    fr(ctx, -5 + sw, -1, 6, 1, COL.robberShoe);
+    fr(ctx, -1 - sw, -1, 6, 1, COL.robberShoe);
+    ctx.drawImage(robberTop, -7, -28);
+    // Money sack over the back shoulder
+    fr(ctx, -11, -22, 5, 7, '#e8e0c8');
+    fr(ctx, -11, -23, 5, 1, '#9c8a5a');
+    fr(ctx, -10, -18, 3, 1, '#e8b13a');
+    ctx.restore();
+  }
+
+  function drawSurfer(cam) {
+    if (state.invuln > 0 && Math.floor(state.invuln / 4) % 2 === 0) return;
+    const cx = Math.round(player.x + 7 - cam);
+    const fy = Math.round(player.y);
+    const walking = player.onGround && Math.abs(player.vx) > 0.1;
+    const stride = walking ? Math.round(Math.sin(player.walkT) * 2.5) : 0;
+    const leftX = player.onGround ? -4 + stride : -5;
+    const rightX = player.onGround ? -stride : 1;
+
+    ctx.save();
+    ctx.translate(cx, fy);
+    ctx.scale(player.facing, 1);
+
+    // Jeans and sandals
+    fr(ctx, leftX, -18, 5, 16, COL.jeans);
+    fr(ctx, leftX, -18, 1, 16, COL.jeansDark);
+    fr(ctx, leftX + 3, -14, 1, 10, COL.jeansLight);
+    fr(ctx, rightX, -18, 5, 16, COL.jeans);
+    fr(ctx, rightX, -18, 1, 16, COL.jeansDark);
+    fr(ctx, rightX + 3, -14, 1, 10, COL.jeansLight);
+    fr(ctx, leftX - 1, -2, 7, 2, COL.sandal);
+    fr(ctx, rightX - 1, -2, 7, 2, COL.sandal);
+
+    // Shirtless upper body and curly blond hair
+    ctx.drawImage(surferTop, -7, -38);
+
+    // Surfboard held upright in front
+    fr(ctx, 8, -36, 4, 32, COL.board);
+    fr(ctx, 9, -36, 1, 32, '#ffffff');
+    fr(ctx, 8, -30, 3, 2, '#ffffff');
+    fr(ctx, 8, -5, 4, 2, '#222222');
+    fr(ctx, 7, -24, 3, 3, COL.skin);
+
+    // Throwing arm points at the aim direction
+    if (player.throwPose > 0) {
+      const lx = player.aimNx * player.facing;
+      const ly = player.aimNy;
+      for (let t = 0; t <= 10; t++) fr(ctx, 5 + lx * t, -30 + ly * t, 3, 3, COL.skin);
+    }
+    ctx.restore();
+  }
+
+  function drawBoard(b, cam) {
+    ctx.save();
+    ctx.translate(Math.round(b.x - cam), Math.round(b.y));
+    ctx.rotate(b.angle);
+    fr(ctx, -7, -2, 14, 4, COL.board);
+    fr(ctx, -7, -1, 14, 1, '#ffffff');
+    fr(ctx, 5, -2, 2, 4, '#7fb6ff');
+    fr(ctx, -1, 2, 3, 2, '#222222');
+    ctx.restore();
+  }
+
+  function drawParticles(cam) {
+    for (const p of particles) fr(ctx, p.x - cam, p.y, 2, 2, p.c);
+  }
+
+  function drawReticle() {
+    const x = Math.round(mouse.x);
+    const y = Math.round(mouse.y);
+    const arms = [[-6, 0, 4, 1], [2, 0, 4, 1], [0, -6, 1, 4], [0, 2, 1, 4]];
+    for (const [dx, dy, w, h] of arms) fr(ctx, x + dx - 1, y + dy - 1, w + 2, h + 2, 'rgba(0,0,0,0.7)');
+    for (const [dx, dy, w, h] of arms) fr(ctx, x + dx, y + dy, w, h, '#ffffff');
+    fr(ctx, x, y, 1, 1, '#ff5a5a');
+  }
+
+  function text(str, x, y, align = 'left', size = 10, color = '#fff6d8') {
+    ctx.font = `bold ${size}px monospace`;
+    ctx.textAlign = align;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillText(str, x + 1, y + 1);
+    ctx.fillStyle = color;
+    ctx.fillText(str, x, y);
+    ctx.textAlign = 'left';
+  }
+
+  function drawHUD() {
+    for (let i = 0; i < MAX_LIVES; i++) {
+      ctx.globalAlpha = i < state.lives ? 1 : 0.25;
+      ctx.drawImage(heartImg, 8 + i * 12, 8);
+    }
+    ctx.globalAlpha = 1;
+    fr(ctx, 8, 26, 60, 4, 'rgba(0,0,0,0.5)');
+    const ready = throwCooldown === 0;
+    fr(ctx, 8, 26, Math.round(60 * (1 - throwCooldown / THROW_COOLDOWN_FRAMES)), 4, ready ? '#7CFC7C' : '#ffb347');
+    text(`SCORE ${state.score}`, W - 8, 16, 'right');
+    text(`WAVE ${state.wave}`, W - 8, 28, 'right', 9);
+    if (state.bannerT > 0) text(state.banner, W / 2, 60, 'center', 16, '#ffe08a');
+  }
+
+  function drawGameOver() {
+    fr(ctx, 0, 0, W, H, 'rgba(0,0,0,0.6)');
+    text('WIPED OUT', W / 2, H / 2 - 30, 'center', 28);
+    text(`Robbers stopped: ${state.score}`, W / 2, H / 2 + 4, 'center', 12);
+    text('Click, press Space, or R to ride again', W / 2, H / 2 + 28, 'center', 10);
+  }
+
+  function render() {
+    const cam = camR();
+    ctx.drawImage(skyLayer, 0, 0);
+    drawWrapped(mountainLayer, cam * 0.3);
+    drawWrapped(cityLayer, cam);
+    if (mouse.inside && !state.over) drawAimPreview(cam);
+    for (const r of robbers) drawRobber(r, cam);
+    for (const b of boards) drawBoard(b, cam);
+    drawSurfer(cam);
+    drawParticles(cam);
+    if (mouse.inside && !state.over) drawReticle();
+    drawHUD();
+    if (state.over) drawGameOver();
+  }
+
+  // ---------- build assets ----------
+  const skyLayer = makeLayer(W, H);
+  buildSky(skyLayer.getContext('2d'));
+  const mountainLayer = makeLayer(SEG, H);
+  buildMountains(mountainLayer.getContext('2d'));
+  const cityLayer = makeLayer(SEG, H);
+  buildCity(cityLayer.getContext('2d'));
+  const surferTop = spriteCanvas(SURF_ROWS, SURF_PAL);
+  const robberTop = spriteCanvas(ROBBER_ROWS, ROBBER_PAL);
+  const heartImg = spriteCanvas(HEART_ROWS, { X: '#e0484f' });
+
   // ---------- loop ----------
+  resetGame();
   let last = performance.now();
   let acc = 0;
   function loop(now) {
