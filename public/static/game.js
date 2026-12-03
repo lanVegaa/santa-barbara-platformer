@@ -39,6 +39,31 @@
     robberShoe: '#0d0d0d',
   };
 
+  // Customizable colours. The choice indexes are saved in localStorage.
+  const BOARD_CHOICES = [
+    { name: 'Ocean', hex: '#1f6fd1' },
+    { name: 'Sunset', hex: '#e8643a' },
+    { name: 'Lime', hex: '#5cc24a' },
+    { name: 'Pink', hex: '#e75480' },
+    { name: 'Gold', hex: '#e8b13a' },
+    { name: 'Black', hex: '#2a2a2a' },
+  ];
+  const JEANS_CHOICES = [
+    { name: 'Classic', hex: '#3b6ea8' },
+    { name: 'Black', hex: '#2b2d33' },
+    { name: 'Khaki', hex: '#a68a5b' },
+    { name: 'Faded', hex: '#6f8fb0' },
+    { name: 'Dark', hex: '#243a5c' },
+    { name: 'White', hex: '#d9dde3' },
+  ];
+  const custom = { board: 0, jeans: 0 };
+  const boardHex = () => BOARD_CHOICES[custom.board].hex;
+  // Light and dark shades of a jeans colour. The far leg is darker so it reads as behind.
+  function jeansSet(hex, far) {
+    const a = far ? -28 : 0;
+    return { j: shade(hex, a), jl: shade(hex, a + 30), jd: shade(hex, a - 40) };
+  }
+
   // Platforms in one SEG-wide section. Standing height is p.y.
   const PLATFORMS = [
     { type: 'awning',  x: 14,  y: 146, w: 92, c1: '#2e7d4f', c2: '#f4f1e8' },
@@ -496,8 +521,6 @@
   // Near-side skin is lit, far-side skin is in shade.
   const SK = { base: COL.skin, light: '#f3c08f', shade: '#c4855b', deep: '#8f4f33' };
   const SK_FAR = { base: '#c98a5e', light: '#dfa27a', shade: '#a86c49', deep: '#7a4128' };
-  const NEAR_JEANS = { j: COL.jeans, jl: COL.jeansLight, jd: COL.jeansDark };
-  const FAR_JEANS = { j: '#2f5d93', jl: '#4b78b0', jd: '#1b3a60' };
 
   // Torso half-width per row, neck (0) to waistband (19). Wide shoulders, narrow waist.
   const TORSO_HW = [3, 6, 8, 9, 9, 9, 8, 8, 7, 7, 6, 6, 5, 5, 5, 5, 5, 5, 5, 5];
@@ -555,7 +578,7 @@
   }
 
   // Torso with lean shear, pecs, six-pack abs, obliques, and jeans waistband.
-  function drawTorso(c, top, lean) {
+  function drawTorso(c, top, lean, waist) {
     const last = TORSO_HW.length - 1;
     for (let i = 0; i <= last; i++) {
       const y = Math.round(top + i);
@@ -587,7 +610,7 @@
         fr(c, 1 + s, y, 1, 1, SK.light);
       }
 
-      if (i === last) fr(c, x0, y, w, 1, NEAR_JEANS.j);
+      if (i === last) fr(c, x0, y, w, 1, waist);
     }
   }
 
@@ -622,7 +645,7 @@
 
   // Upright board gripped at hand x. Bottom edge sits at the feet line.
   function drawBoardInHand(c, hx) {
-    fr(c, hx - 2, -32, 4, 30, COL.board);
+    fr(c, hx - 2, -32, 4, 30, boardHex());
     fr(c, hx - 1, -32, 1, 30, '#ffffff');
     fr(c, hx - 2, -32, 4, 2, '#7fb6ff');
     fr(c, hx - 1, -4, 2, 2, '#222222');
@@ -713,7 +736,8 @@
   // ---------- game state ----------
   const keys = new Set();
   const mouse = { x: 0, y: 0, inside: false };
-  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150 };
+  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150, screen: 'menu' };
+  const menu = { sel: 0, scroll: 0 };
   let player;
   let robbers = [];
   let boards = [];
@@ -756,10 +780,18 @@
 
   // ---------- input ----------
   addEventListener('keydown', (e) => {
-    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space'].includes(e.code)) e.preventDefault();
+    if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
+    if (state.screen !== 'play') {
+      menuKey(e.code);
+      return;
+    }
+    if (e.code === 'Escape') {
+      enterMenu('menu', 0);
+      return;
+    }
     keys.add(e.code);
-    if (e.code === 'KeyW' || e.code === 'Space') {
+    if (e.code === 'KeyW' || e.code === 'Space' || e.code === 'ArrowUp') {
       jumpQueued = true;
       if (state.over) resetGame();
     }
@@ -787,6 +819,11 @@
     mouse.x = p.x;
     mouse.y = p.y;
     mouse.inside = true;
+    if (state.screen !== 'play') {
+      const hit = menuLayout().find((b) => inRect(p.x, p.y, b));
+      if (hit) activateMenu(hit.id);
+      return;
+    }
     if (state.over) {
       resetGame();
       return;
@@ -977,6 +1014,12 @@
   }
 
   function update() {
+    if (state.screen !== 'play') {
+      menu.scroll += 0.4;
+      player.animT++;
+      updatePose();
+      return;
+    }
     if (state.over) {
       updateParticles();
       return;
@@ -987,7 +1030,7 @@
       if (Math.abs(aim.dx) > 3) player.facing = Math.sign(aim.dx);
     }
 
-    const move = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+    const move = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
     player.vx = move * RUN_SPEED;
     if (move && !mouse.inside) player.facing = move;
     player.kb *= 0.85;
@@ -1083,10 +1126,9 @@
     ctx.restore();
   }
 
-  function drawSurfer(cam) {
+  function drawSurfer(cx) {
     if (state.invuln > 0 && Math.floor(state.invuln / 4) % 2 === 0) return;
     const P = player.pose;
-    const cx = Math.round(player.x + 7 - cam);
     const fy = Math.round(player.y);
 
     // Feet sit at local y = -2 regardless of pose. The lowest ankle sets the hip height.
@@ -1104,9 +1146,12 @@
 
     // Far side first, so the near side draws over it
     drawArm(ctx, farSh.x, farSh.y, P.bA, P.bE, SK_FAR);
-    drawLeg(ctx, -2, hipY, P.bT, P.bK, FAR_JEANS);
-    drawLeg(ctx, 2, hipY, P.fT, P.fK, NEAR_JEANS);
-    drawTorso(ctx, hipY - 20, P.lean);
+    const jeans = JEANS_CHOICES[custom.jeans].hex;
+    const nearJ = jeansSet(jeans, false);
+    const farJ = jeansSet(jeans, true);
+    drawLeg(ctx, -2, hipY, P.bT, P.bK, farJ);
+    drawLeg(ctx, 2, hipY, P.fT, P.fK, nearJ);
+    drawTorso(ctx, hipY - 20, P.lean, nearJ.j);
     ctx.drawImage(headImg, Math.round(P.lean) - 6, hipY - 30);
 
     // Board stays in hand until the release frame
@@ -1121,7 +1166,7 @@
     ctx.save();
     ctx.translate(Math.round(b.x - cam), Math.round(b.y));
     ctx.rotate(b.angle);
-    fr(ctx, -7, -2, 14, 4, COL.board);
+    fr(ctx, -7, -2, 14, 4, boardHex());
     fr(ctx, -7, -1, 14, 1, '#ffffff');
     fr(ctx, 5, -2, 2, 4, '#7fb6ff');
     fr(ctx, -1, 2, 3, 2, '#222222');
@@ -1169,10 +1214,14 @@
     fr(ctx, 0, 0, W, H, 'rgba(0,0,0,0.6)');
     text('WIPED OUT', W / 2, H / 2 - 30, 'center', 28);
     text(`Robbers stopped: ${state.score}`, W / 2, H / 2 + 4, 'center', 12);
-    text('Click, press Space, or R to ride again', W / 2, H / 2 + 28, 'center', 10);
+    text('Click, Space, or R to ride again  ·  Esc for menu', W / 2, H / 2 + 28, 'center', 9);
   }
 
   function render() {
+    if (state.screen !== 'play') {
+      renderMenu();
+      return;
+    }
     const cam = camR();
     ctx.drawImage(skyLayer, 0, 0);
     drawWrapped(mountainLayer, cam * 0.3);
@@ -1180,7 +1229,7 @@
     if (mouse.inside && !state.over) drawAimPreview(cam);
     for (const r of robbers) drawRobber(r, cam);
     for (const b of boards) drawBoard(b, cam);
-    drawSurfer(cam);
+    drawSurfer(Math.round(player.x + 7 - cam));
     drawParticles(cam);
     if (mouse.inside && !state.over) drawReticle();
     drawHUD();
@@ -1198,8 +1247,163 @@
   const robberTop = spriteCanvas(ROBBER_ROWS, ROBBER_PAL);
   const heartImg = spriteCanvas(HEART_ROWS, { X: '#e0484f' });
 
+  // ---------- main menu and customize ----------
+  function inRect(x, y, b) {
+    return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+  }
+
+  function menuItems() {
+    return state.screen === 'menu' ? ['play', 'customize'] : ['board', 'jeans', 'back'];
+  }
+
+  function menuLayout() {
+    if (state.screen === 'menu') {
+      return [
+        { id: 'play', x: 170, y: 124, w: 140, h: 26, label: 'PLAY' },
+        { id: 'customize', x: 170, y: 160, w: 140, h: 26, label: 'CUSTOMIZE' },
+      ];
+    }
+    const out = [];
+    BOARD_CHOICES.forEach((c, i) => out.push({ id: `board:${i}`, x: 112 + i * 44, y: 78, w: 36, h: 20, color: c.hex }));
+    JEANS_CHOICES.forEach((c, i) => out.push({ id: `jeans:${i}`, x: 112 + i * 44, y: 138, w: 36, h: 20, color: c.hex }));
+    out.push({ id: 'back', x: 190, y: 204, w: 100, h: 26, label: 'BACK' });
+    return out;
+  }
+
+  function cycleChoice(row, dir) {
+    if (row === 'board') custom.board = (custom.board + dir + BOARD_CHOICES.length) % BOARD_CHOICES.length;
+    if (row === 'jeans') custom.jeans = (custom.jeans + dir + JEANS_CHOICES.length) % JEANS_CHOICES.length;
+    saveCustom();
+  }
+
+  function enterMenu(screen, sel) {
+    state.screen = screen;
+    menu.sel = sel;
+    keys.clear();
+    jumpQueued = false;
+    throwQueued = false;
+    player.x = 40;
+    player.y = GROUND;
+    player.vx = 0;
+    player.vy = 0;
+    player.onGround = true;
+    player.wasOnGround = true;
+    player.landT = 0;
+    player.throwF = -1;
+    player.facing = 1;
+    state.invuln = 0;
+    boards = [];
+    robbers = [];
+    particles = [];
+  }
+
+  function startGame() {
+    state.screen = 'play';
+    resetGame();
+  }
+
+  function activateMenu(id) {
+    if (id === 'play') startGame();
+    else if (id === 'customize') enterMenu('customize', 0);
+    else if (id === 'back') enterMenu('menu', 1);
+    else if (id.startsWith('board:')) {
+      custom.board = Number(id.split(':')[1]);
+      saveCustom();
+    } else if (id.startsWith('jeans:')) {
+      custom.jeans = Number(id.split(':')[1]);
+      saveCustom();
+    }
+  }
+
+  function menuKey(code) {
+    const items = menuItems();
+    const n = items.length;
+    const cur = items[menu.sel];
+    if (code === 'ArrowUp' || code === 'KeyW') menu.sel = (menu.sel + n - 1) % n;
+    else if (code === 'ArrowDown' || code === 'KeyS') menu.sel = (menu.sel + 1) % n;
+    else if (code === 'ArrowLeft' || code === 'KeyA') cycleChoice(cur, -1);
+    else if (code === 'ArrowRight' || code === 'KeyD') cycleChoice(cur, 1);
+    else if (code === 'Enter' || code === 'Space') {
+      if (cur === 'board' || cur === 'jeans') cycleChoice(cur, 1);
+      else activateMenu(cur);
+    } else if (code === 'Escape' && state.screen !== 'menu') {
+      enterMenu('menu', 1);
+    }
+  }
+
+  function saveCustom() {
+    try {
+      localStorage.setItem('sbsurf-custom', JSON.stringify(custom));
+    } catch (e) {
+      // Storage unavailable: choices last only for this visit.
+    }
+  }
+
+  function loadCustom() {
+    try {
+      const s = JSON.parse(localStorage.getItem('sbsurf-custom') || 'null');
+      if (s && Number.isInteger(s.board) && s.board >= 0 && s.board < BOARD_CHOICES.length) custom.board = s.board;
+      if (s && Number.isInteger(s.jeans) && s.jeans >= 0 && s.jeans < JEANS_CHOICES.length) custom.jeans = s.jeans;
+    } catch (e) {
+      // Bad saved data: keep the defaults.
+    }
+  }
+
+  function drawButton(b, label, hot) {
+    fr(ctx, b.x - 1, b.y - 1, b.w + 2, b.h + 2, '#0b0a12');
+    fr(ctx, b.x, b.y, b.w, b.h, hot ? '#f2c94c' : '#2b2233');
+    fr(ctx, b.x, b.y, b.w, 1, 'rgba(255,255,255,0.35)');
+    text(label, b.x + b.w / 2, b.y + b.h / 2 + 4, 'center', 11, hot ? '#1b1020' : '#fff6d8');
+  }
+
+  function drawRowLabel(label, y, selected) {
+    if (selected) text('>', 96, y, 'left', 10, '#ffe08a');
+    text(label, 112, y, 'left', 9, '#d9cfa8');
+  }
+
+  function renderMenu() {
+    const cam = Math.round(menu.scroll);
+    ctx.drawImage(skyLayer, 0, 0);
+    drawWrapped(mountainLayer, cam * 0.3);
+    drawWrapped(cityLayer, cam);
+    fr(ctx, 0, 0, W, H, 'rgba(12,8,24,0.6)');
+
+    const cur = menuItems()[menu.sel];
+    const hovering = (b) => mouse.inside && inRect(mouse.x, mouse.y, b);
+
+    if (state.screen === 'menu') {
+      text('SANTA BARBARA', W / 2, 60, 'center', 22, '#ffe08a');
+      text('SURF PLATFORMER', W / 2, 82, 'center', 12);
+      for (const b of menuLayout()) drawButton(b, b.label, hovering(b) || cur === b.id);
+      text('Click, or W/S then Enter', W / 2, 244, 'center', 9, '#d9cfa8');
+      drawSurfer(400);
+      return;
+    }
+
+    text('CUSTOMIZE', W / 2, 36, 'center', 18, '#ffe08a');
+    drawRowLabel('BOARD', 70, cur === 'board');
+    drawRowLabel('JEANS', 130, cur === 'jeans');
+    for (const b of menuLayout()) {
+      if (b.color) {
+        const idx = Number(b.id.split(':')[1]);
+        const chosen = b.id.startsWith('board:') ? custom.board === idx : custom.jeans === idx;
+        const outline = chosen ? '#ffe08a' : hovering(b) ? '#ffffff' : '#0b0a12';
+        fr(ctx, b.x - 2, b.y - 2, b.w + 4, b.h + 4, outline);
+        fr(ctx, b.x, b.y, b.w, b.h, b.color);
+      } else {
+        drawButton(b, b.label, hovering(b) || cur === b.id);
+      }
+    }
+    text(BOARD_CHOICES[custom.board].name, W / 2, 114, 'center', 10);
+    text(JEANS_CHOICES[custom.jeans].name, W / 2, 174, 'center', 10);
+    text('A/D or click to change  ·  Esc back', W / 2, 250, 'center', 9, '#d9cfa8');
+    drawSurfer(410);
+  }
+
   // ---------- loop ----------
+  loadCustom();
   resetGame();
+  enterMenu('menu', 0);
   let last = performance.now();
   let acc = 0;
   function loop(now) {
