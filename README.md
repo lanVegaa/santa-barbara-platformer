@@ -11,21 +11,34 @@
   - Score (robbers stopped) and wave counter
   - Detailed pixel city: Spanish stucco and tile roofs, peach arcades, cafés with umbrellas and patio heaters, bookstore, Old Town clock tower, blue banner, string lights, palms, sycamores, lamps, brick sidewalk
   - Parallax mountain backdrop
-  - Title screen with PLAY and CUSTOMIZE (board and jeans colors, saved locally)
+  - Title screen with PLAY and CUSTOMIZE (hat, shirt, legs, and board; saved locally)
+  - Three levels: State Street, Beach, and Santa Barbara Pier
   - Throw cooldown bar (0.25 s) and aim reticle with a dotted trajectory preview
 
 ## Title Screen and Customize
-- **Title screen**: PLAY starts the game. CUSTOMIZE opens the options screen.
-- **Customize**: pick a board color (Ocean, Sunset, Lime, Pink, Gold, Black) and jeans color (Classic, Black, Khaki, Faded, Dark, White). The surfer preview updates as you choose.
-- Choices are saved in the browser's localStorage under `sbsurf-custom` and persist across reloads.
+- **Title screen**: PLAY starts the game. CUSTOMIZE opens the look screen.
+- **Customize**: the base surfer is shown with four rows: HAT, SHIRT, LEGS and BOARD. Use the `<` `>` arrows (or A/D) to change a style, and the colour swatches (or Q/E) to change the colour.
+  - **Hat**: None, Sombrero, Forward Cap, Backward Cap (colourable)
+  - **Shirt**: Shirtless, Tee, Long Sleeve, Hoodie (colourable)
+  - **Legs**: Jeans, Solid Shorts, Sport Shorts with white side stripes (colourable)
+  - **Board**: surfboard colour
+  - **Colours**: White, Black, Gray, Navy, Denim, Blue, Red, Green, Yellow
+- Choices are saved in the browser's localStorage under `sbsurf-look-v2` and persist across reloads.
 - **Esc** during play returns to the title screen.
+
+## Levels
+1. **State Street**: 30 robbers in waves of 4 to 7
+2. **Beach**: 60 robbers in waves of 4 to 7, at a faster pace
+3. **Santa Barbara Pier**: 100 robbers in waves of 3 to 5, at a slower pace, at dusk
+
+A level is cleared when all of its robbers have come out and been stopped. Clearing the Pier wins the game.
 
 ## Controls
 - **A / D**: move left / right
 - **W or Space**: jump (short input buffer and coyote time)
 - **Mouse**: aim. The surfer faces the cursor and the board follows the aim line.
-- **Left click**: throw the surfboard. A 0.25 s cooldown applies before the next throw.
-- **Menu**: W/S or arrow keys to select, Enter or click to choose, A/D to change a color
+- **Left click**: throw the surfboard. The hand stays empty until the 0.25 s cooldown ends.
+- **Menu**: W/S or arrow keys to select, Enter or click to choose, A/D to change a style, Q/E to change a colour
 - **R, click, or Space**: restart after a game over
 
 ## URLs

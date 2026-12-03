@@ -39,29 +39,32 @@
     robberShoe: '#0d0d0d',
   };
 
-  // Customizable colours. The choice indexes are saved in localStorage.
-  const BOARD_CHOICES = [
-    { name: 'Ocean', hex: '#1f6fd1' },
-    { name: 'Sunset', hex: '#e8643a' },
-    { name: 'Lime', hex: '#5cc24a' },
-    { name: 'Pink', hex: '#e75480' },
-    { name: 'Gold', hex: '#e8b13a' },
-    { name: 'Black', hex: '#2a2a2a' },
+  // Clothing and board colours share one basic palette. custom holds the chosen index for each item.
+  const PALETTE = [
+    { name: 'White', hex: '#ece9df' },
+    { name: 'Black', hex: '#222326' },
+    { name: 'Gray', hex: '#7d828c' },
+    { name: 'Navy', hex: '#22315c' },
+    { name: 'Denim', hex: '#3b6ea8' },
+    { name: 'Blue', hex: '#2f6fd0' },
+    { name: 'Red', hex: '#c83c3c' },
+    { name: 'Green', hex: '#2f7a46' },
+    { name: 'Yellow', hex: '#f0c33c' },
   ];
-  const JEANS_CHOICES = [
-    { name: 'Classic', hex: '#3b6ea8' },
-    { name: 'Black', hex: '#2b2d33' },
-    { name: 'Khaki', hex: '#a68a5b' },
-    { name: 'Faded', hex: '#6f8fb0' },
-    { name: 'Dark', hex: '#243a5c' },
-    { name: 'White', hex: '#d9dde3' },
-  ];
-  const custom = { board: 0, jeans: 0 };
-  const boardHex = () => BOARD_CHOICES[custom.board].hex;
-  // Light and dark shades of a jeans colour. The far leg is darker so it reads as behind.
-  function jeansSet(hex, far) {
-    const a = far ? -28 : 0;
-    return { j: shade(hex, a), jl: shade(hex, a + 30), jd: shade(hex, a - 40) };
+  const HAT_STYLES = ['None', 'Sombrero', 'Forward Cap', 'Backward Cap'];
+  const SHIRT_STYLES = ['Shirtless', 'Tee', 'Long Sleeve', 'Hoodie'];
+  const LEG_STYLES = ['Jeans', 'Shorts', 'Sport Shorts'];
+  const ITEM_COUNT = {
+    hat: HAT_STYLES.length, hatColor: PALETTE.length,
+    shirt: SHIRT_STYLES.length, shirtColor: PALETTE.length,
+    legs: LEG_STYLES.length, legsColor: PALETTE.length,
+    boardColor: PALETTE.length,
+  };
+  const custom = { hat: 0, hatColor: 1, shirt: 0, shirtColor: 1, legs: 0, legsColor: 4, boardColor: 5 };
+  const boardHex = () => PALETTE[custom.boardColor].hex;
+  // Lit, base, shadow and deep tones for a colour. amt shifts the whole set (negative is darker).
+  function tones(hex, amt = 0) {
+    return { base: shade(hex, amt), light: shade(hex, amt + 30), shade: shade(hex, amt - 22), deep: shade(hex, amt - 45) };
   }
 
   // Platforms in one SEG-wide section. Standing height is p.y.
@@ -132,7 +135,7 @@
     const k0 = Math.floor(a / SEG) - 1;
     const k1 = Math.floor(b / SEG) + 1;
     for (let k = k0; k <= k1; k++) {
-      for (const p of PLATFORMS) out.push({ x: k * SEG + p.x, y: p.y, w: p.w });
+      for (const p of LEVELS[state.level].platforms) out.push({ x: k * SEG + p.x, y: p.y, w: p.w });
     }
     return out;
   }
@@ -330,6 +333,10 @@
       fr(c, p.x - 1, p.y - 12, p.w + 2, 2, '#1b1b1b');
       for (let x = 0; x <= p.w; x += 4) fr(c, p.x + x, p.y - 12, 1, 12, '#1b1b1b');
       for (let x = 2; x < p.w; x += 8) fr(c, p.x + x, p.y - 6, 1, 5, '#1b1b1b');
+    } else if (p.type === 'rock') {
+      fr(c, p.x, p.y, p.w, GROUND - p.y, '#8a8170');
+      fr(c, p.x + 2, p.y + 2, p.w - 6, 3, '#a89f8c');
+      fr(c, p.x, GROUND - 3, p.w, 3, '#5d5649');
     } else if (p.type === 'planter') {
       fr(c, p.x, p.y + 6, p.w, GROUND - p.y - 6, '#8a5a3b');
       fr(c, p.x, p.y + 6, p.w, 2, '#6b4226');
@@ -371,24 +378,32 @@
   }
 
   // ---------- pre-rendered layers ----------
-  function buildSky(c) {
+
+
+  // Sky and mountain palettes per level. mode 'sun' adds a sun glow, 'dusk' adds sunset streaks.
+  const SKY_STREET = [[0, '#4f9fd6'], [0.55, '#b9e2f5'], [1, '#fbe0b5']];
+  const SKY_BEACH = [[0, '#2c7fc4'], [0.6, '#a6dcef'], [1, '#f1f7f2']];
+  const SKY_DUSK = [[0, '#2a1a40'], [0.3, '#7a2a55'], [0.62, '#e0553f'], [1, '#ffb070']];
+  const MTN_STREET = [{ base: 92, amp: 12, col: '#b4a8d8' }, { base: 124, amp: 8, col: '#7f8fbf' }];
+  const MTN_BEACH = [{ base: 86, amp: 16, col: '#8aa6c9' }, { base: 118, amp: 10, col: '#5f7fae' }];
+  const MTN_DUSK = [{ base: 98, amp: 10, col: '#6a4a7e' }, { base: 128, amp: 7, col: '#43305e' }];
+
+  function buildSky(c, stops, mode) {
     const g = c.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#4f9fd6');
-    g.addColorStop(0.55, '#b9e2f5');
-    g.addColorStop(1, '#fbe0b5');
+    for (const [t, col] of stops) g.addColorStop(t, col);
     c.fillStyle = g;
     c.fillRect(0, 0, W, H);
-    blob(c, 400, 40, 26, 'rgba(255,250,220,0.35)');
-    for (const [x, y, r] of [[90, 40, 12], [110, 36, 14], [130, 42, 10], [300, 28, 9], [320, 31, 11]]) {
-      blob(c, x, y, r, 'rgba(255,255,255,0.85)');
+    if (mode === 'sun') {
+      blob(c, 400, 40, 26, 'rgba(255,250,220,0.35)');
+      for (const [x, y, r] of [[90, 40, 12], [110, 36, 14], [130, 42, 10], [300, 28, 9], [320, 31, 11]]) {
+        blob(c, x, y, r, 'rgba(255,255,255,0.85)');
+      }
+    } else if (mode === 'dusk') {
+      for (let i = 0; i < 14; i++) fr(c, rnd() * W, 14 + i * 7, 40 + rnd() * 90, 2, 'rgba(255,150,130,0.35)');
     }
   }
 
-  function buildMountains(c) {
-    const layers = [
-      { base: 92, amp: 12, col: '#b4a8d8' },
-      { base: 124, amp: 8, col: '#7f8fbf' },
-    ];
+  function buildMountains(c, layers) {
     for (const L of layers) {
       for (let x = 0; x < SEG; x++) {
         const t = (x / SEG) * Math.PI * 2 * 3;
@@ -495,6 +510,127 @@
     lamp(c, 96);
     lamp(c, 586);
     lamp(c, 812);
+  }
+
+  // Surfboard outline: half-width at t (0 = nose, 1 = tail). Pointed nose, rounded tail.
+  function surfHalfWidth(t) {
+    if (t < 0.42) return 0.6 + 2.5 * Math.pow(t / 0.42, 0.7);
+    if (t < 0.72) return 3.1;
+    return Math.max(0.9, 3.1 - 2.3 * Math.pow((t - 0.72) / 0.28, 1.7));
+  }
+
+  // Upright surfboard standing on its tail at (hx, bottom): nose up, white stringer, dark fin.
+  function surfUpright(c, hx, bottom, hex) {
+    const len = 31;
+    const top = bottom - len;
+    for (let i = 0; i <= len; i++) {
+      const hw = surfHalfWidth(i / len);
+      const w = Math.max(1, Math.round(hw * 2));
+      const x = Math.round(hx - w / 2);
+      const y = top + i;
+      fr(c, x, y, w, 1, hex);
+      fr(c, x, y, 1, 1, '#ffffff');
+      fr(c, x + w - 1, y, 1, 1, shade(hex, -40));
+      if (i > 2 && i < len - 2) fr(c, Math.round(hx), y, 1, 1, 'rgba(255,255,255,0.85)');
+    }
+    fr(c, Math.round(hx) - 1, bottom - 6, 2, 4, '#1d1d1d');
+  }
+
+  function lifeguardTower(c, x) {
+    fr(c, x, GROUND - 26, 3, 26, '#ece7da');
+    fr(c, x + 14, GROUND - 26, 3, 26, '#ece7da');
+    fr(c, x - 4, GROUND - 28, 24, 3, '#c83c3c');
+    fr(c, x - 3, GROUND - 44, 22, 16, '#f5f3ec');
+    fr(c, x - 3, GROUND - 44, 22, 3, '#c83c3c');
+    fr(c, x + 1, GROUND - 40, 14, 6, '#2e6f9a');
+    fr(c, x + 1, GROUND - 40, 14, 1, '#9fd0e6');
+    fr(c, x - 5, GROUND - 47, 26, 3, '#c83c3c');
+  }
+
+  // Beach: ocean and foam behind wet and dry sand, a green bluff, palms, a lifeguard tower, umbrellas.
+  function buildBeach(c) {
+    for (let y = 150; y < 188; y++) fr(c, 0, y, SEG, 1, y < 166 ? '#3fb3cf' : '#2a93b8');
+    fr(c, 0, 150, SEG, 1, '#c4ecf5');
+    for (let i = 0; i < 40; i++) {
+      fr(c, Math.floor(rnd() * SEG), 156 + Math.floor(rnd() * 26), 10 + Math.floor(rnd() * 22), 1, 'rgba(255,255,255,0.75)');
+    }
+    // Green bluff on the left, like the cliffs in the reference photos
+    for (let x = 0; x < 170; x++) {
+      const top = 158 + Math.round(x * 0.16);
+      fr(c, x, top, 1, 188 - top, '#6f9d52');
+      fr(c, x, top, 1, 2, '#9cc476');
+    }
+    // Wet sand, shoreline foam, dry sand
+    fr(c, 0, 188, SEG, 6, '#c9a676');
+    fr(c, 0, 188, SEG, 2, '#f4f8fa');
+    fr(c, 0, 194, SEG, H - 194, '#e6cba0');
+    speckle(c, 0, 194, SEG, H - 194, '#d4b086', 0.06);
+    speckle(c, 0, 194, SEG, H - 194, '#f5e2bd', 0.03);
+    for (let y = 200; y < H; y += 9) fr(c, 0, y, SEG, 1, 'rgba(160,120,70,0.12)');
+
+    palm(c, 60, GROUND, 88, 0.3);
+    palm(c, 250, GROUND, 96, 0.6);
+    palm(c, 420, GROUND, 110, -0.5);
+    palm(c, 640, GROUND, 100, -0.6);
+    palm(c, 870, GROUND, 104, 0.4);
+    lifeguardTower(c, 520);
+    umbrella(c, 330, GROUND, '#2e8bd6', '#f7f5ef');
+    umbrella(c, 372, GROUND, '#f0a53c', '#f7f5ef');
+    umbrella(c, 760, GROUND, '#c83c3c', '#f7f5ef');
+    surfUpright(c, 600, GROUND, '#e8643a');
+    for (const p of BEACH_PLATFORMS) drawPlatform(c, p);
+  }
+
+  // Santa Barbara pier at dusk: sunset water, string lights, flags, wharf buildings, railing and pilings.
+  function buildPier(c) {
+    for (let y = 168; y < H; y++) {
+      const t = (y - 168) / (H - 168);
+      fr(c, 0, y, SEG, 1, shade('#8c3a58', -Math.round(t * 60)));
+    }
+    for (let i = 0; i < 80; i++) {
+      fr(c, Math.floor(rnd() * SEG), 172 + Math.floor(rnd() * 90), 4 + Math.floor(rnd() * 16), 1, rnd() < 0.5 ? '#ff8a5a' : '#ffb070');
+    }
+    for (let x = 0; x < SEG; x += 3) {
+      if (rnd() < 0.35) fr(c, x, 160 + Math.floor(rnd() * 3), 2, 1, '#ffd27a');
+    }
+
+    // Wharf buildings with warm windows
+    facade(c, 40, 200, 124, '#f2efe6', '#c9bfa8');
+    tileRoof(c, 36, 116, 208);
+    for (let x = 54; x < 232; x += 30) win(c, x, 140, 16, 22, '#ffd27a');
+    facade(c, 300, 130, 136, '#ece6d6', '#b9ad93');
+    for (let x = 314; x < 420; x += 28) win(c, x, 158, 14, 20, '#ffcf6a');
+    facade(c, 560, 180, 130, '#f2efe6', '#c9bfa8');
+    tileRoof(c, 556, 122, 188);
+    for (let x = 576; x < 730; x += 30) win(c, x, 146, 16, 22, '#ffd27a');
+
+    stringLights(c, 0, 470, 120, 10);
+    stringLights(c, 480, 950, 120, 10);
+    for (const x of [150, 400, 640, 880]) lamp(c, x);
+
+    // Flags on poles (US, Spain, England, Mexico style colours)
+    const flags = [
+      ['#b22234', '#ffffff', '#3c3b6e'],
+      ['#c8102e', '#f1bf00', '#c8102e'],
+      ['#ffffff', '#c8102e', '#ffffff'],
+      ['#006847', '#ffffff', '#ce1126'],
+    ];
+    [[438, 0], [452, 1], [466, 2], [480, 3], [740, 1], [754, 3], [768, 0]].forEach(([x, k]) => {
+      fr(c, x, 96, 1, 46, '#e5e5e5');
+      for (let s = 0; s < 3; s++) fr(c, x + 1, 96 + s * 2, 9, 2, flags[k][s]);
+    });
+
+    // Railing, deck, cross beam, and pilings standing in the water
+    for (let x = 0; x < SEG; x += 6) fr(c, x, GROUND - 14, 1, 12, '#cfc7b4');
+    fr(c, 0, GROUND - 16, SEG, 2, '#e6e0d0');
+    fr(c, 0, GROUND, SEG, 12, '#8a5a3b');
+    fr(c, 0, GROUND, SEG, 1, '#c08a5a');
+    for (let x = 0; x < SEG; x += 10) fr(c, x, GROUND + 1, 1, 11, '#6b4226');
+    fr(c, 0, GROUND + 12, SEG, 2, '#3e2a1a');
+    for (let x = 6; x < SEG; x += 22 + Math.floor(rnd() * 8)) {
+      fr(c, x, GROUND + 14, 4, H - GROUND - 14, '#4a2f1d');
+      fr(c, x, GROUND + 14, 1, H - GROUND - 14, '#6b4a2e');
+    }
   }
 
   // ---------- sprites ----------
@@ -621,10 +757,33 @@
     return { kx: hx + tx, ky: ty, ax: hx + tx + sx, ay: ty + sy };
   }
 
-  function drawLeg(c, hx, hipY, thigh, knee, sh) {
+  // Shorts sit over the upper thigh. Sport shorts add two white side stripes and a white hem.
+  function drawShorts(c, hx, hipY, thigh, knee, t, sport) {
     const g = legOffsets(hx, thigh, knee);
-    limb(c, hx, hipY, g.kx, hipY + g.ky, 6, 5, 1, sh.j, sh.jl, sh.jd);
-    limb(c, g.kx, hipY + g.ky, g.ax, hipY + g.ay, 5, 3.5, 0.8, sh.j, sh.jl, sh.jd);
+    const ex = hx + (g.kx - hx) * 0.62;
+    const ey = hipY + g.ky * 0.62;
+    limb(c, hx, hipY, ex, ey, 7, 6, 0.8, t.base, t.light, t.shade);
+    if (!sport) return;
+    const dx = ex - hx;
+    const dy = ey - hipY;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    for (let s = 0; s <= len; s++) {
+      const u = s / len;
+      for (const k of [-1, 2]) {
+        fr(c, Math.round(hx + dx * u + nx * k), Math.round(hipY + dy * u + ny * k), 1, 1, '#f4f4f4');
+      }
+    }
+    for (let k = -3; k <= 3; k++) fr(c, Math.round(ex + nx * k), Math.round(ey + ny * k), 1, 1, '#f4f4f4');
+  }
+
+  // One leg. With shorts, the leg underneath is skin and the shorts overlay the upper thigh.
+  function drawLeg(c, hx, hipY, thigh, knee, legT, shorts) {
+    const g = legOffsets(hx, thigh, knee);
+    limb(c, hx, hipY, g.kx, hipY + g.ky, 6, 5, 1, legT.base, legT.light, legT.shade);
+    limb(c, g.kx, hipY + g.ky, g.ax, hipY + g.ay, 5, 3.5, 0.8, legT.base, legT.light, legT.shade);
+    if (shorts) drawShorts(c, hx, hipY, thigh, knee, shorts.t, shorts.sport);
     fr(c, g.ax - 2, hipY + g.ay - 1, 6, 2, COL.sandal);
     fr(c, g.ax + 1, hipY + g.ay - 2, 1, 1, COL.sandal);
   }
@@ -635,20 +794,93 @@
     return { ex: sx + ux, ey: sy + uy, hx: sx + ux + fx, hy: sy + uy + fy };
   }
 
-  function drawArm(c, sx, sy, a, e, tone) {
+  // sleeve (optional tones) covers the upper arm; sleeve.full also covers the forearm. The hand stays skin.
+  function drawArm(c, sx, sy, a, e, tone, sleeve) {
     const p = armPoints(sx, sy, a, e);
-    limb(c, sx, sy, p.ex, p.ey, 5, 4, 1.2, tone.base, tone.light, tone.shade);
-    limb(c, p.ex, p.ey, p.hx, p.hy, 4, 3, 0.3, tone.base, tone.light, tone.shade);
+    const up = sleeve || tone;
+    limb(c, sx, sy, p.ex, p.ey, 5, 4, 1.2, up.base, up.light, up.shade);
+    const fore = sleeve && sleeve.full ? sleeve : tone;
+    limb(c, p.ex, p.ey, p.hx, p.hy, 4, 3, 0.3, fore.base, fore.light, fore.shade);
     blob(c, p.hx, p.hy, 2, tone.base);
     fr(c, p.hx - 1, p.hy - 1, 1, 1, tone.light);
   }
 
-  // Upright board gripped at hand x. Bottom edge sits at the feet line.
+  // Shirt over the torso: neck skin, crew collar, shoulder highlight, hem. Hoodie adds zip, pocket and hood strings.
+  function drawShirtTorso(c, top, lean, t, hoodie) {
+    const last = TORSO_HW.length - 1;
+    for (let i = 0; i <= last; i++) {
+      const y = Math.round(top + i);
+      const s = Math.round((lean * (last - i)) / last);
+      const hw = TORSO_HW[i];
+      const x0 = -hw + s;
+      const w = hw * 2;
+      if (i === 0) {
+        fr(c, s - 2, y, 4, 1, SK.base);
+        continue;
+      }
+      fr(c, x0, y, w, 1, t.base);
+      fr(c, x0, y, 1, 1, t.deep);
+      fr(c, x0 + w - 1, y, 1, 1, t.shade);
+      if (i === 1 || i === 2) fr(c, x0 + 2, y, 3, 1, t.light);
+      if (i === last) fr(c, x0, y, w, 1, t.deep);
+      if (hoodie) {
+        fr(c, s, y, 1, 1, t.deep);
+        if (i === 2 || i === 3) {
+          fr(c, s - 2, y, 1, 1, '#f4f4f4');
+          fr(c, s + 2, y, 1, 1, '#f4f4f4');
+        }
+        if (i === 12) fr(c, -4 + s, y, 8, 1, t.deep);
+        if (i >= 12 && i <= 15) {
+          fr(c, -4 + s, y, 1, 1, t.deep);
+          fr(c, 3 + s, y, 1, 1, t.deep);
+        }
+        if (i === 15) fr(c, -4 + s, y, 8, 1, t.deep);
+      } else if (i === 1) {
+        fr(c, s - 2, y, 4, 1, t.deep);
+      }
+    }
+  }
+
+  // Hood behind the head for the hoodie. The head is drawn over it, leaving a rim.
+  function drawHood(c, lean, hipY, t) {
+    const x = Math.round(lean) - 7;
+    const y = hipY - 31;
+    fr(c, x, y, 14, 11, t.deep);
+    fr(c, x + 1, y + 1, 12, 9, t.base);
+  }
+
+  // Hat grids, 16 px wide. Row 0 is 4 px above the top of the head; column 2 lines up with the head's left edge.
+  // c = hat colour, s = light shade, S = deep shade, b = band.
+  const HATS = {
+    1: [
+      '.....cccccc.....', '.....cccccc.....', '.....cccccc.....', '.....bbbbbb.....',
+      '..ssssssssssss..', '.ssssssssssssss.', 'cccccccccccccccc', '.SSSSSSSSSSSSSS.',
+    ],
+    2: [
+      '....cccccc......', '...cccccccc.....', '...cccccccccc...', '...ssssssssssss.',
+      '...ccccccccccccc', '...SSSSSSSSSSSS.',
+    ],
+    3: [
+      '......cccccc....', '.....cccccccc...', '....cccccccccc..', '....ssssssssssss',
+      '.ccccccccccccc..', '.SSSSSSSSSSSS...',
+    ],
+  };
+
+  function drawHat(c, kind, hex, lean, hipY) {
+    const rows = HATS[kind];
+    if (!rows) return;
+    const map = { c: hex, s: shade(hex, 18), S: shade(hex, -40), b: shade(hex, -60) };
+    const x0 = Math.round(lean) - 8;
+    const y0 = hipY - 34;
+    rows.forEach((row, r) => {
+      for (let x = 0; x < row.length; x++) {
+        if (row[x] !== '.') fr(c, x0 + x, y0 + r, 1, 1, map[row[x]]);
+      }
+    });
+  }
+
   function drawBoardInHand(c, hx) {
-    fr(c, hx - 2, -32, 4, 30, boardHex());
-    fr(c, hx - 1, -32, 1, 30, '#ffffff');
-    fr(c, hx - 2, -32, 4, 2, '#7fb6ff');
-    fr(c, hx - 1, -4, 2, 2, '#222222');
+    surfUpright(c, hx, -2, boardHex());
   }
 
   // Target pose for the current state: throw, air, landing, walk, or idle.
@@ -736,7 +968,7 @@
   // ---------- game state ----------
   const keys = new Set();
   const mouse = { x: 0, y: 0, inside: false };
-  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150, screen: 'menu' };
+  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150, screen: 'menu', level: 0, spawned: 0, transT: 0, won: false };
   const menu = { sel: 0, scroll: 0 };
   let player;
   let robbers = [];
@@ -772,10 +1004,22 @@
     state.score = 0;
     state.wave = 0;
     state.over = false;
+    state.won = false;
     state.invuln = 60;
-    state.banner = '';
+    state.transT = 0;
     state.bannerT = 0;
-    state.waveTimer = 150;
+    startLevel(0);
+  }
+
+  // Starts level i: resets the spawn count and clears the field. Robbers come out in waves from here.
+  function startLevel(i) {
+    state.level = i;
+    state.spawned = 0;
+    state.waveTimer = 200;
+    state.banner = `LEVEL ${i + 1}: ${LEVELS[i].name}`;
+    state.bannerT = 180;
+    robbers = [];
+    boards = [];
   }
 
   // ---------- input ----------
@@ -793,9 +1037,9 @@
     keys.add(e.code);
     if (e.code === 'KeyW' || e.code === 'Space' || e.code === 'ArrowUp') {
       jumpQueued = true;
-      if (state.over) resetGame();
+      if (finished()) resetGame();
     }
-    if (e.code === 'KeyR' && state.over) resetGame();
+    if (e.code === 'KeyR' && finished()) resetGame();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
   addEventListener('blur', () => keys.clear());
@@ -824,7 +1068,7 @@
       if (hit) activateMenu(hit.id);
       return;
     }
-    if (state.over) {
+    if (finished()) {
       resetGame();
       return;
     }
@@ -953,8 +1197,11 @@
   }
 
   function spawnWave() {
+    const L = LEVELS[state.level];
     state.wave++;
-    const n = 4 + Math.floor(Math.random() * 4); // 4..7 robbers
+    const want = L.waveMin + Math.floor(Math.random() * (L.waveMax - L.waveMin + 1));
+    const n = Math.min(want, L.total - state.spawned);
+    state.spawned += n;
     state.banner = `WAVE ${state.wave}`;
     state.bannerT = 120;
     for (let i = 0; i < n; i++) {
@@ -962,7 +1209,7 @@
       robbers.push({
         x: player.x + 7 + side * (W / 2 + 40 + Math.random() * 90),
         dir: -side,
-        speed: (1.1 + Math.random() * 0.6) * S,
+        speed: (1.1 + Math.random() * 0.6) * S * L.speed,
         legT: Math.random() * 6,
         delay: i * 18 + Math.floor(Math.random() * 14),
         alive: true,
@@ -971,7 +1218,37 @@
   }
 
   function nextWaveFrames() {
-    return Math.max(260, 500 - state.wave * 25) + Math.floor(Math.random() * 90);
+    const L = LEVELS[state.level];
+    return L.gapBase + Math.floor(Math.random() * L.gapJitter);
+  }
+
+  // Robbers come out until the level total has spawned. The level ends once the field is clear.
+  function updateLevelFlow() {
+    const L = LEVELS[state.level];
+    if (state.transT > 0) {
+      state.transT--;
+      if (state.transT === 0) startLevel(state.level + 1);
+      return;
+    }
+    if (state.spawned < L.total) {
+      state.waveTimer--;
+      if (state.waveTimer <= 0) {
+        spawnWave();
+        state.waveTimer = nextWaveFrames();
+      }
+    } else if (robbers.length === 0) {
+      if (state.level < LEVELS.length - 1) {
+        state.transT = 200;
+        state.banner = `${L.name} CLEAR`;
+        state.bannerT = 200;
+      } else {
+        state.won = true;
+      }
+    }
+  }
+
+  function enemiesLeft() {
+    return LEVELS[state.level].total - state.spawned + robbers.filter((r) => r.alive).length;
   }
 
   function updateRobbers() {
@@ -1020,7 +1297,7 @@
       updatePose();
       return;
     }
-    if (state.over) {
+    if (finished()) {
       updateParticles();
       return;
     }
@@ -1072,11 +1349,7 @@
 
     if (state.invuln > 0) state.invuln--;
     if (state.bannerT > 0) state.bannerT--;
-    state.waveTimer--;
-    if (state.waveTimer <= 0) {
-      spawnWave();
-      state.waveTimer = nextWaveFrames();
-    }
+    updateLevelFlow();
 
     const target = Math.max(0, player.x - CAM_LEAD);
     camX += (target - camX) * 0.2;
@@ -1126,10 +1399,10 @@
     ctx.restore();
   }
 
-  function drawSurfer(cx) {
+  function drawSurfer(cx, cy = Math.round(player.y)) {
     if (state.invuln > 0 && Math.floor(state.invuln / 4) % 2 === 0) return;
     const P = player.pose;
-    const fy = Math.round(player.y);
+    const fy = cy;
 
     // Feet sit at local y = -2 regardless of pose. The lowest ankle sets the hip height.
     const fLeg = legOffsets(2, P.fT, P.fK);
@@ -1140,36 +1413,62 @@
     const farSh = { x: -5 + P.lean * 0.8, y: shoulderY };
     const hand = armPoints(nearSh.x, nearSh.y, P.fA, P.fE);
 
+    // Shirt: 0 shirtless, 1 tee, 2 long sleeve, 3 hoodie.
+    const shirtOn = custom.shirt > 0;
+    const hoodie = custom.shirt === 3;
+    const shirtHex = PALETTE[custom.shirtColor].hex;
+    const shirtNear = shirtOn ? tones(shirtHex) : null;
+    const shirtFar = shirtOn ? tones(shirtHex, -28) : null;
+    const sleeveFull = custom.shirt >= 2;
+
+    // Legwear: 0 jeans, 1 solid shorts, 2 sport shorts with white stripes. Shorts sit over skin.
+    const legHex = PALETTE[custom.legsColor].hex;
+    const shorts = custom.legs > 0;
+    const sport = custom.legs === 2;
+    const legNear = shorts ? SK : tones(legHex);
+    const legFar = shorts ? SK_FAR : tones(legHex, -28);
+    const shortsNear = shorts ? { t: tones(legHex), sport } : null;
+    const shortsFar = shorts ? { t: tones(legHex, -28), sport } : null;
+    const waist = tones(legHex).base;
+
     ctx.save();
     ctx.translate(cx, fy);
     ctx.scale(player.facing, 1);
 
     // Far side first, so the near side draws over it
-    drawArm(ctx, farSh.x, farSh.y, P.bA, P.bE, SK_FAR);
-    const jeans = JEANS_CHOICES[custom.jeans].hex;
-    const nearJ = jeansSet(jeans, false);
-    const farJ = jeansSet(jeans, true);
-    drawLeg(ctx, -2, hipY, P.bT, P.bK, farJ);
-    drawLeg(ctx, 2, hipY, P.fT, P.fK, nearJ);
-    drawTorso(ctx, hipY - 20, P.lean, nearJ.j);
+    drawArm(ctx, farSh.x, farSh.y, P.bA, P.bE, SK_FAR, shirtFar ? { ...shirtFar, full: sleeveFull } : null);
+    drawLeg(ctx, -2, hipY, P.bT, P.bK, legFar, shortsFar);
+    drawLeg(ctx, 2, hipY, P.fT, P.fK, legNear, shortsNear);
+    if (shirtOn) drawShirtTorso(ctx, hipY - 20, P.lean, shirtNear, hoodie);
+    else drawTorso(ctx, hipY - 20, P.lean, waist);
+    if (hoodie) drawHood(ctx, P.lean, hipY, shirtNear);
     ctx.drawImage(headImg, Math.round(P.lean) - 6, hipY - 30);
+    if (custom.hat > 0) drawHat(ctx, custom.hat, PALETTE[custom.hatColor].hex, P.lean, hipY);
 
-    // Board stays in hand until the release frame
-    const inRelease = player.throwF >= THROW_RELEASE && player.throwF < THROW_RELEASE + 4;
-    if (!inRelease) drawBoardInHand(ctx, hand.hx);
-    drawArm(ctx, nearSh.x, nearSh.y, P.fA, P.fE, SK);
+    // The board is in hand until the throw releases it. The hand stays empty through the cooldown.
+    const handFull = player.throwF >= 0 ? player.throwF < THROW_RELEASE : throwCooldown === 0;
+    if (handFull) drawBoardInHand(ctx, hand.hx);
+    drawArm(ctx, nearSh.x, nearSh.y, P.fA, P.fE, SK, shirtNear ? { ...shirtNear, full: sleeveFull } : null);
 
     ctx.restore();
   }
 
+  // Thrown board: surfboard outline seen from above the water, nose toward +x.
   function drawBoard(b, cam) {
     ctx.save();
     ctx.translate(Math.round(b.x - cam), Math.round(b.y));
     ctx.rotate(b.angle);
-    fr(ctx, -7, -2, 14, 4, boardHex());
-    fr(ctx, -7, -1, 14, 1, '#ffffff');
-    fr(ctx, 5, -2, 2, 4, '#7fb6ff');
-    fr(ctx, -1, 2, 3, 2, '#222222');
+    const hex = boardHex();
+    for (let x = -13; x <= 13; x++) {
+      const hw = surfHalfWidth((13 - x) / 26);
+      const h = Math.max(2, Math.round(hw * 2));
+      const top = Math.round(-hw);
+      fr(ctx, x, top, 1, h, hex);
+      fr(ctx, x, top, 1, 1, '#ffffff');
+      fr(ctx, x, top + h - 1, 1, 1, shade(hex, -40));
+    }
+    fr(ctx, -12, 0, 24, 1, 'rgba(255,255,255,0.8)');
+    fr(ctx, -9, 2, 3, 4, '#1d1d1d');
     ctx.restore();
   }
 
@@ -1207,7 +1506,18 @@
     fr(ctx, 8, 26, Math.round(60 * (1 - throwCooldown / THROW_COOLDOWN_FRAMES)), 4, ready ? '#7CFC7C' : '#ffb347');
     text(`SCORE ${state.score}`, W - 8, 16, 'right');
     text(`WAVE ${state.wave}`, W - 8, 28, 'right', 9);
-    if (state.bannerT > 0) text(state.banner, W / 2, 60, 'center', 16, '#ffe08a');
+    text(`${LEVELS[state.level].name} · ${enemiesLeft()} LEFT`, W - 8, 40, 'right', 8, '#d9cfa8');
+    if (state.bannerT > 0) {
+      fr(ctx, 60, 46, W - 120, 22, 'rgba(12,8,24,0.72)');
+      text(state.banner, W / 2, 62, 'center', 16, '#ffe08a');
+    }
+  }
+
+  function drawWin() {
+    fr(ctx, 0, 0, W, H, 'rgba(0,0,0,0.6)');
+    text('ALL LEVELS CLEARED', W / 2, H / 2 - 30, 'center', 22, '#ffe08a');
+    text(`Robbers stopped: ${state.score}`, W / 2, H / 2 + 4, 'center', 12);
+    text('Click, Space, or R to ride again  ·  Esc for menu', W / 2, H / 2 + 28, 'center', 9);
   }
 
   function drawGameOver() {
@@ -1217,32 +1527,60 @@
     text('Click, Space, or R to ride again  ·  Esc for menu', W / 2, H / 2 + 28, 'center', 9);
   }
 
+  function finished() {
+    return state.over || state.won;
+  }
+
   function render() {
     if (state.screen !== 'play') {
       renderMenu();
       return;
     }
     const cam = camR();
-    ctx.drawImage(skyLayer, 0, 0);
-    drawWrapped(mountainLayer, cam * 0.3);
-    drawWrapped(cityLayer, cam);
-    if (mouse.inside && !state.over) drawAimPreview(cam);
+    const art = levelArt[state.level];
+    ctx.drawImage(art.sky, 0, 0);
+    drawWrapped(art.mountain, cam * 0.3);
+    drawWrapped(art.scene, cam);
+    if (mouse.inside && !finished()) drawAimPreview(cam);
     for (const r of robbers) drawRobber(r, cam);
     for (const b of boards) drawBoard(b, cam);
     drawSurfer(Math.round(player.x + 7 - cam));
     drawParticles(cam);
-    if (mouse.inside && !state.over) drawReticle();
+    if (mouse.inside && !finished()) drawReticle();
     drawHUD();
     if (state.over) drawGameOver();
+    if (state.won) drawWin();
   }
 
   // ---------- build assets ----------
-  const skyLayer = makeLayer(W, H);
-  buildSky(skyLayer.getContext('2d'));
-  const mountainLayer = makeLayer(SEG, H);
-  buildMountains(mountainLayer.getContext('2d'));
-  const cityLayer = makeLayer(SEG, H);
-  buildCity(cityLayer.getContext('2d'));
+  // Beach strip has two crates to jump onto.
+  const BEACH_PLATFORMS = [
+    { type: 'rock', x: 210, y: 188, w: 36 },
+    { type: 'rock', x: 690, y: 188, w: 24 },
+  ];
+
+  // The three levels. total = robbers that come out in the level. Waves hold waveMin..waveMax robbers,
+  // with gapBase + random(gapJitter) frames between waves.
+  const LEVELS = [
+    { name: 'STATE STREET', total: 30, waveMin: 4, waveMax: 7, gapBase: 300, gapJitter: 120, speed: 1.0,
+      platforms: PLATFORMS, sky: SKY_STREET, sunMode: 'sun', mtn: MTN_STREET, scene: buildCity },
+    { name: 'BEACH', total: 60, waveMin: 4, waveMax: 7, gapBase: 230, gapJitter: 110, speed: 1.1,
+      platforms: BEACH_PLATFORMS, sky: SKY_BEACH, sunMode: 'sun', mtn: MTN_BEACH, scene: buildBeach },
+    { name: 'SANTA BARBARA PIER', total: 100, waveMin: 3, waveMax: 5, gapBase: 400, gapJitter: 160, speed: 1.0,
+      platforms: [], sky: SKY_DUSK, sunMode: 'dusk', mtn: MTN_DUSK, scene: buildPier },
+  ];
+
+  // Pre-rendered sky, mountain and scene layers for each level.
+  const levelArt = LEVELS.map((L) => {
+    const sky = makeLayer(W, H);
+    buildSky(sky.getContext('2d'), L.sky, L.sunMode);
+    const mountain = makeLayer(SEG, H);
+    buildMountains(mountain.getContext('2d'), L.mtn);
+    const scene = makeLayer(SEG, H);
+    L.scene(scene.getContext('2d'));
+    return { sky, mountain, scene };
+  });
+
   const headImg = makeSprite(HEAD_ROWS, HEAD_PAL);
   const robberTop = spriteCanvas(ROBBER_ROWS, ROBBER_PAL);
   const heartImg = spriteCanvas(HEART_ROWS, { X: '#e0484f' });
@@ -1252,8 +1590,23 @@
     return x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
   }
 
+  // Customize rows. Hat, shirt and legs have style arrows. The board row only has a colour.
+  const LOOK_ROWS = ['hat', 'shirt', 'legs', 'board', 'back'];
+  const STYLE_OF = { hat: HAT_STYLES, shirt: SHIRT_STYLES, legs: LEG_STYLES };
+  const COLOR_KEY = { hat: 'hatColor', shirt: 'shirtColor', legs: 'legsColor', board: 'boardColor' };
+  const ROW_Y = { hat: 92, shirt: 140, legs: 186, board: 226 };
+  const ROW_LABEL = { hat: 'HAT', shirt: 'SHIRT', legs: 'LEGS', board: 'BOARD' };
+  const SAVE_KEY = 'sbsurf-look-v2';
+
   function menuItems() {
-    return state.screen === 'menu' ? ['play', 'customize'] : ['board', 'jeans', 'back'];
+    return state.screen === 'menu' ? ['play', 'customize'] : LOOK_ROWS;
+  }
+
+  // Colour swatches apply to the hat, shirt, legs and board. A hat or shirt needs a real style first.
+  function colorApplies(row) {
+    if (row === 'hat') return custom.hat > 0;
+    if (row === 'shirt') return custom.shirt > 0;
+    return row === 'legs' || row === 'board';
   }
 
   function menuLayout() {
@@ -1264,15 +1617,34 @@
       ];
     }
     const out = [];
-    BOARD_CHOICES.forEach((c, i) => out.push({ id: `board:${i}`, x: 112 + i * 44, y: 78, w: 36, h: 20, color: c.hex }));
-    JEANS_CHOICES.forEach((c, i) => out.push({ id: `jeans:${i}`, x: 112 + i * 44, y: 138, w: 36, h: 20, color: c.hex }));
-    out.push({ id: 'back', x: 190, y: 204, w: 100, h: 26, label: 'BACK' });
+    for (const row of ['hat', 'shirt', 'legs']) {
+      out.push({ id: `row:${row}`, row, x: 8, y: ROW_Y[row] - 12, w: 128, h: 30 });
+      out.push({ id: `${row}:-1`, row, x: 150, y: ROW_Y[row] - 8, w: 16, h: 16, label: '<' });
+      out.push({ id: `${row}:1`, row, x: 314, y: ROW_Y[row] - 8, w: 16, h: 16, label: '>' });
+    }
+    out.push({ id: 'row:board', row: 'board', x: 8, y: ROW_Y.board - 12, w: 128, h: 26 });
+    const cur = LOOK_ROWS[menu.sel];
+    if (cur && colorApplies(cur)) {
+      PALETTE.forEach((c, i) => out.push({ id: `sw:${i}`, x: 152 + i * 20, y: 250, w: 16, h: 14, color: c.hex, idx: i }));
+    }
+    out.push({ id: 'back', x: 380, y: 244, w: 84, h: 20, label: 'BACK' });
     return out;
   }
 
-  function cycleChoice(row, dir) {
-    if (row === 'board') custom.board = (custom.board + dir + BOARD_CHOICES.length) % BOARD_CHOICES.length;
-    if (row === 'jeans') custom.jeans = (custom.jeans + dir + JEANS_CHOICES.length) % JEANS_CHOICES.length;
+  function styleStep(row, dir) {
+    const n = STYLE_OF[row].length;
+    custom[row] = (custom[row] + dir + n) % n;
+    saveCustom();
+  }
+
+  function colorStep(row, dir) {
+    const k = COLOR_KEY[row];
+    custom[k] = (custom[k] + dir + PALETTE.length) % PALETTE.length;
+    saveCustom();
+  }
+
+  function setColor(row, i) {
+    custom[COLOR_KEY[row]] = i;
     saveCustom();
   }
 
@@ -1306,12 +1678,13 @@
     if (id === 'play') startGame();
     else if (id === 'customize') enterMenu('customize', 0);
     else if (id === 'back') enterMenu('menu', 1);
-    else if (id.startsWith('board:')) {
-      custom.board = Number(id.split(':')[1]);
-      saveCustom();
-    } else if (id.startsWith('jeans:')) {
-      custom.jeans = Number(id.split(':')[1]);
-      saveCustom();
+    else if (id.startsWith('row:')) menu.sel = LOOK_ROWS.indexOf(id.slice(4));
+    else if (id.startsWith('sw:')) {
+      const row = LOOK_ROWS[menu.sel];
+      if (colorApplies(row)) setColor(row, Number(id.slice(3)));
+    } else {
+      const [row, dir] = id.split(':');
+      if (STYLE_OF[row]) styleStep(row, Number(dir));
     }
   }
 
@@ -1319,12 +1692,15 @@
     const items = menuItems();
     const n = items.length;
     const cur = items[menu.sel];
+    const dir = code === 'ArrowRight' || code === 'KeyD' ? 1 : code === 'ArrowLeft' || code === 'KeyA' ? -1 : 0;
     if (code === 'ArrowUp' || code === 'KeyW') menu.sel = (menu.sel + n - 1) % n;
     else if (code === 'ArrowDown' || code === 'KeyS') menu.sel = (menu.sel + 1) % n;
-    else if (code === 'ArrowLeft' || code === 'KeyA') cycleChoice(cur, -1);
-    else if (code === 'ArrowRight' || code === 'KeyD') cycleChoice(cur, 1);
+    else if (dir && STYLE_OF[cur]) styleStep(cur, dir);
+    else if (dir && cur === 'board') colorStep('board', dir);
+    else if ((code === 'KeyQ' || code === 'KeyE') && colorApplies(cur)) colorStep(cur, code === 'KeyE' ? 1 : -1);
     else if (code === 'Enter' || code === 'Space') {
-      if (cur === 'board' || cur === 'jeans') cycleChoice(cur, 1);
+      if (STYLE_OF[cur]) styleStep(cur, 1);
+      else if (cur === 'board') colorStep('board', 1);
       else activateMenu(cur);
     } else if (code === 'Escape' && state.screen !== 'menu') {
       enterMenu('menu', 1);
@@ -1333,7 +1709,7 @@
 
   function saveCustom() {
     try {
-      localStorage.setItem('sbsurf-custom', JSON.stringify(custom));
+      localStorage.setItem(SAVE_KEY, JSON.stringify(custom));
     } catch (e) {
       // Storage unavailable: choices last only for this visit.
     }
@@ -1341,9 +1717,11 @@
 
   function loadCustom() {
     try {
-      const s = JSON.parse(localStorage.getItem('sbsurf-custom') || 'null');
-      if (s && Number.isInteger(s.board) && s.board >= 0 && s.board < BOARD_CHOICES.length) custom.board = s.board;
-      if (s && Number.isInteger(s.jeans) && s.jeans >= 0 && s.jeans < JEANS_CHOICES.length) custom.jeans = s.jeans;
+      const s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      if (!s) return;
+      for (const k of Object.keys(custom)) {
+        if (Number.isInteger(s[k]) && s[k] >= 0 && s[k] < ITEM_COUNT[k]) custom[k] = s[k];
+      }
     } catch (e) {
       // Bad saved data: keep the defaults.
     }
@@ -1356,17 +1734,34 @@
     text(label, b.x + b.w / 2, b.y + b.h / 2 + 4, 'center', 11, hot ? '#1b1020' : '#fff6d8');
   }
 
-  function drawRowLabel(label, y, selected) {
-    if (selected) text('>', 96, y, 'left', 10, '#ffe08a');
-    text(label, 112, y, 'left', 9, '#d9cfa8');
+  function drawArrow(b, hot) {
+    fr(ctx, b.x - 1, b.y - 1, b.w + 2, b.h + 2, '#0b0a12');
+    fr(ctx, b.x, b.y, b.w, b.h, hot ? '#f2c94c' : '#2b2233');
+    text(b.label, b.x + b.w / 2, b.y + b.h - 4, 'center', 11, hot ? '#1b1020' : '#fff6d8');
+  }
+
+  function rowText(row) {
+    if (row === 'hat') return HAT_STYLES[custom.hat];
+    if (row === 'shirt') return SHIRT_STYLES[custom.shirt];
+    if (row === 'legs') return LEG_STYLES[custom.legs];
+    return '';
   }
 
   function renderMenu() {
+    const bg = levelArt[0];
     const cam = Math.round(menu.scroll);
-    ctx.drawImage(skyLayer, 0, 0);
-    drawWrapped(mountainLayer, cam * 0.3);
-    drawWrapped(cityLayer, cam);
-    fr(ctx, 0, 0, W, H, 'rgba(12,8,24,0.6)');
+    if (state.screen === 'menu') {
+      ctx.drawImage(bg.sky, 0, 0);
+      drawWrapped(bg.mountain, cam * 0.3);
+      drawWrapped(bg.scene, cam);
+      fr(ctx, 0, 0, W, H, 'rgba(12,8,24,0.6)');
+    } else {
+      // Plain stage so the clothing reads clearly
+      fr(ctx, 0, 0, W, H, '#1d1a2b');
+      fr(ctx, 0, 0, W, 40, '#2a2540');
+      fr(ctx, 0, 232, W, H - 232, '#3a3347');
+      fr(ctx, 0, 232, W, 1, '#5a5270');
+    }
 
     const cur = menuItems()[menu.sel];
     const hovering = (b) => mouse.inside && inRect(mouse.x, mouse.y, b);
@@ -1380,27 +1775,47 @@
       return;
     }
 
-    text('CUSTOMIZE', W / 2, 36, 'center', 18, '#ffe08a');
-    drawRowLabel('BOARD', 70, cur === 'board');
-    drawRowLabel('JEANS', 130, cur === 'jeans');
+    text('CUSTOMIZE', W / 2, 30, 'center', 18, '#ffe08a');
+    text('W/S row · A/D change · Q/E colour · Esc back', W / 2, 44, 'center', 8, '#d9cfa8');
+
+    // Base figure drawn at 3x. Feet sit at y = 232.
+    ctx.save();
+    ctx.translate(240, 232);
+    ctx.scale(3, 3);
+    drawSurfer(0, 0);
+    ctx.restore();
+
+    // Row labels with the current style and colour
+    for (const row of ['hat', 'shirt', 'legs', 'board']) {
+      const y = ROW_Y[row];
+      const sel = cur === row;
+      text(`${sel ? '>' : ' '}${ROW_LABEL[row]}`, 8, y - 4, 'left', 9, sel ? '#ffe08a' : '#d9cfa8');
+      if (row !== 'board') text(rowText(row), 14, y + 6, 'left', 8, '#fff6d8');
+      text(PALETTE[custom[COLOR_KEY[row]]].name, 14, y + (row === 'board' ? 6 : 16), 'left', 7, '#9fd0e6');
+    }
+
     for (const b of menuLayout()) {
-      if (b.color) {
-        const idx = Number(b.id.split(':')[1]);
-        const chosen = b.id.startsWith('board:') ? custom.board === idx : custom.jeans === idx;
+      if (b.label === '<' || b.label === '>') {
+        drawArrow(b, hovering(b) || cur === b.row);
+      } else if (b.color) {
+        const chosen = custom[COLOR_KEY[cur]] === b.idx;
         const outline = chosen ? '#ffe08a' : hovering(b) ? '#ffffff' : '#0b0a12';
         fr(ctx, b.x - 2, b.y - 2, b.w + 4, b.h + 4, outline);
         fr(ctx, b.x, b.y, b.w, b.h, b.color);
-      } else {
+      } else if (b.label) {
         drawButton(b, b.label, hovering(b) || cur === b.id);
       }
     }
-    text(BOARD_CHOICES[custom.board].name, W / 2, 114, 'center', 10);
-    text(JEANS_CHOICES[custom.jeans].name, W / 2, 174, 'center', 10);
-    text('A/D or click to change  ·  Esc back', W / 2, 250, 'center', 9, '#d9cfa8');
-    drawSurfer(410);
+    if (!colorApplies(cur)) {
+      text(cur === 'back' ? 'Pick a row to change its colour' : 'No colour for this style', 240, 258, 'center', 8, '#d9cfa8');
+    }
   }
 
   // ---------- loop ----------
+  // ?debug=1 exposes state for the browser tests only.
+  if (new URLSearchParams(location.search).has('debug')) {
+    window.sbDebug = { state, LEVELS, startLevel, startGame, get robbers() { return robbers; }, get player() { return player; }, get cooldown() { return throwCooldown; } };
+  }
   loadCustom();
   resetGame();
   enterMenu('menu', 0);
