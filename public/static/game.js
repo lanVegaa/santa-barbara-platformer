@@ -1111,6 +1111,12 @@
   addEventListener('keydown', (e) => {
     if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', 'Escape'].includes(e.code)) e.preventDefault();
     if (e.repeat) return;
+    if (secret.open) {
+      const digit = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code);
+      if (e.code === 'Escape') secret.open = false;
+      else if (digit >= 0) chooseSecret(SEC_OPTS[digit].id);
+      return;
+    }
     if (state.screen !== 'play') {
       menuKey(e.code);
       return;
@@ -1158,6 +1164,7 @@
     mouse.x = p.x;
     mouse.y = p.y;
     mouse.inside = true;
+    if (handleSecretClick(p)) return;
     if (state.screen !== 'play') {
       const hit = menuLayout().find((b) => inRect(p.x, p.y, b));
       if (hit) activateMenu(hit.id);
@@ -2795,6 +2802,79 @@
   }
 
 
+  // ---------- secret level select ----------
+  // Small SECRET button in the bottom-left corner. It opens a panel that jumps to any level or the boss fight.
+  const secret = { open: false };
+  const SEC_BTN = { x: 6, y: 250, w: 60, h: 14 };
+  const SEC_OPTS = [
+    { id: 0, label: 'STATE STREET' },
+    { id: 1, label: 'BEACH' },
+    { id: 2, label: 'SANTA BARBARA PIER' },
+    { id: 'fight', label: 'BOSS FIGHT' },
+  ];
+  const SEC_PANEL = { x: 130, y: 70, w: 220, h: 118 };
+  const secOptRect = (i) => ({ x: SEC_PANEL.x + 12, y: SEC_PANEL.y + 26 + i * 22, w: SEC_PANEL.w - 24, h: 18 });
+
+  // Hidden while a cutscene, victory card or surf ride is running, so those cannot be cut short.
+  function secretAvailable() {
+    return state.screen !== 'play' || flow.phase === 'play' || flow.phase === 'fight';
+  }
+
+  function chooseSecret(id) {
+    secret.open = false;
+    keys.clear();
+    jumpQueued = false;
+    throwQueued = false;
+    fight.punchQ = false;
+    fight.blockHeld = false;
+    startGame();
+    if (id === 'fight') {
+      enterLevel(2);
+      startFight();
+    } else {
+      enterLevel(id);
+    }
+  }
+
+  // Returns true when the click was used by the secret button or its panel, so it does not also punch or throw.
+  function handleSecretClick(p) {
+    if (!secretAvailable()) return false;
+    if (secret.open) {
+      const i = SEC_OPTS.findIndex((o, k) => inRect(p.x, p.y, secOptRect(k)));
+      if (i >= 0) chooseSecret(SEC_OPTS[i].id);
+      else secret.open = false;
+      return true;
+    }
+    if (inRect(p.x, p.y, SEC_BTN)) {
+      secret.open = true;
+      return true;
+    }
+    return false;
+  }
+
+  function drawSecret() {
+    if (!secretAvailable()) return;
+    const b = SEC_BTN;
+    const hot = (mouse.inside && inRect(mouse.x, mouse.y, b)) || secret.open;
+    fr(ctx, b.x - 1, b.y - 1, b.w + 2, b.h + 2, '#0b0a12');
+    fr(ctx, b.x, b.y, b.w, b.h, hot ? '#f2c94c' : '#2b2233');
+    text('SECRET', b.x + b.w / 2, b.y + 10, 'center', 8, hot ? '#1b1020' : '#fff6d8');
+    if (!secret.open) return;
+    fr(ctx, 0, 0, W, H, 'rgba(8,4,16,0.45)');
+    const P = SEC_PANEL;
+    fr(ctx, P.x - 2, P.y - 2, P.w + 4, P.h + 4, '#0b0a12');
+    fr(ctx, P.x, P.y, P.w, P.h, '#1d1a2b');
+    fr(ctx, P.x, P.y, P.w, 2, '#f2c94c');
+    text('LEVEL SELECT', W / 2, P.y + 16, 'center', 11, '#ffe08a');
+    SEC_OPTS.forEach((o, i) => {
+      const r = secOptRect(i);
+      const hover = mouse.inside && inRect(mouse.x, mouse.y, r);
+      fr(ctx, r.x, r.y, r.w, r.h, hover ? '#f2c94c' : '#2b2233');
+      text(`${i + 1}. ${o.label}`, r.x + 8, r.y + 12, 'left', 9, hover ? '#1b1020' : '#fff6d8');
+    });
+    text('1-4 or click · click outside to close', W / 2, P.y + P.h - 8, 'center', 7, '#d9cfa8');
+  }
+
   // ---------- loop ----------
   // ?debug=1 exposes state for the browser tests only.
   if (new URLSearchParams(location.search).has('debug')) {
@@ -2817,6 +2897,7 @@
       acc -= STEP;
     }
     render();
+    drawSecret();
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);

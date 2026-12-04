@@ -56,6 +56,13 @@ A level is cleared when all of its robbers have come out and been stopped.
 - **A / D**: step toward or away from the boss
 - The Crime Boss punches, hooks, sweeps, blocks, and ducks. He reacts to punches that start close to him.
 
+### SECRET level select
+- **SECRET button** (bottom-left corner of the game screen) opens a level select panel.
+- Options: 1. State Street, 2. Beach, 3. Santa Barbara Pier, 4. Boss Fight.
+- Pick with the digit keys 1-4 or by clicking an option. Escape or a click outside the panel closes it.
+- Choosing an option starts a fresh run at that level. The boss fight option jumps to the aquarium fight.
+- The button is hidden during the victory card, the surf ride and the pier cutscene.
+
 ## URLs
 - **Local dev**: http://localhost:3000/
 - **Sandbox preview**: served through the sandbox port 3000 URL
@@ -87,4 +94,4 @@ A level is cleared when all of its robbers have come out and been stopped.
 ## Deployment
 - **Platform**: Cloudflare Pages (Hono + Vite build)
 - **Status**: Local build passes. Not yet deployed. Deploy path (Cloudflare BYOK or Genspark hosted) is waiting on the owner's choice.
-- **Last Updated**: 2026-12-04 (game.js v=18, style.css v=6)
+- **Last Updated**: 2026-12-04 (game.js v=19, style.css v=6)
