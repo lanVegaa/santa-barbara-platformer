@@ -17,6 +17,7 @@
   - Victory card after each of the first two levels, then a surf ride along the coast to the next level
   - Pier cutscene: Chad celebrates, the boss tackles him, the board flies off, and they crash into the aquarium
   - Hand-to-hand boss fight in the aquarium with SF2-style health bars and a round timer
+  - Painted, outlined robbers and fighters; procedural beach wave sets and pier pilings with sunset glints
 
 ## Title Screen and Customize
 - **Title screen**: PLAY starts the game. CUSTOMIZE opens the look screen.
@@ -77,7 +78,7 @@ A level is cleared when all of its robbers have come out and been stopped.
 - Mobile touch controls
 
 ## Recommended Next Steps
-1. Upgrade the platformer surfer, robbers, and State Street, Beach, and Pier backgrounds to higher detail (the fighter art is the first step)
+1. Upgrade the platformer surfer and the State Street background to the same detail level as the robbers and fighters
 2. Add a pause key
 3. Add high-score storage (D1 for the hosted version)
 4. Add touch controls for mobile
@@ -85,4 +86,4 @@ A level is cleared when all of its robbers have come out and been stopped.
 ## Deployment
 - **Platform**: Cloudflare Pages (Hono + Vite build)
 - **Status**: Local build passes. Not yet deployed. Deploy path (Cloudflare BYOK or Genspark hosted) is waiting on the owner's choice.
-- **Last Updated**: 2026-12-04
+- **Last Updated**: 2026-12-04 (game.js v=17, style.css v=6)

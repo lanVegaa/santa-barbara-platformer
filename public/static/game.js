@@ -551,8 +551,17 @@
   function buildBeach(c) {
     for (let y = 150; y < 188; y++) fr(c, 0, y, SEG, 1, y < 166 ? '#3fb3cf' : '#2a93b8');
     fr(c, 0, 150, SEG, 1, '#c4ecf5');
-    for (let i = 0; i < 40; i++) {
-      fr(c, Math.floor(rnd() * SEG), 156 + Math.floor(rnd() * 26), 10 + Math.floor(rnd() * 22), 1, 'rgba(255,255,255,0.75)');
+    // Wave sets: dark troughs, bright crests and foam dashes that get closer to the shore
+    for (let row = 0; row < 4; row++) {
+      const y0 = 156 + row * 8;
+      for (let x = 0; x < SEG; x += 2) {
+        const k = Math.sin(x * 0.05 + row * 1.7) * 0.5 + 0.5;
+        if (k > 0.6) fr(c, x, y0 + Math.round(k * 2), 2, 1, row > 1 ? '#8fdcee' : '#6fcbe4');
+      }
+    }
+    for (let i = 0; i < 60; i++) {
+      const y = 156 + Math.floor(rnd() * 28);
+      fr(c, Math.floor(rnd() * SEG), y, 8 + Math.floor(rnd() * 18), 1, y > 176 ? 'rgba(255,255,255,0.95)' : 'rgba(255,255,255,0.7)');
     }
     // Green bluff on the left, like the cliffs in the reference photos
     for (let x = 0; x < 170; x++) {
@@ -564,9 +573,17 @@
     fr(c, 0, 188, SEG, 6, '#c9a676');
     fr(c, 0, 188, SEG, 2, '#f4f8fa');
     fr(c, 0, 194, SEG, H - 194, '#e6cba0');
-    speckle(c, 0, 194, SEG, H - 194, '#d4b086', 0.06);
-    speckle(c, 0, 194, SEG, H - 194, '#f5e2bd', 0.03);
-    for (let y = 200; y < H; y += 9) fr(c, 0, y, SEG, 1, 'rgba(160,120,70,0.12)');
+    speckle(c, 0, 194, SEG, H - 194, '#d4b086', 0.08);
+    speckle(c, 0, 194, SEG, H - 194, '#f5e2bd', 0.04);
+    speckle(c, 0, 194, SEG, H - 194, '#a67c52', 0.02);
+    // Wet sand shine and footprint-like ripples
+    for (let y = 192; y < H; y += 9) fr(c, 0, y, SEG, 1, 'rgba(160,120,70,0.14)');
+    for (let i = 0; i < 26; i++) {
+      const x = Math.floor(rnd() * SEG);
+      const y = 198 + Math.floor(rnd() * 60);
+      fr(c, x, y, 6 + Math.floor(rnd() * 8), 1, 'rgba(255,255,255,0.35)');
+      fr(c, x, y + 1, 6 + Math.floor(rnd() * 8), 1, 'rgba(120,80,40,0.18)');
+    }
 
     palm(c, 60, GROUND, 88, 0.3);
     palm(c, 250, GROUND, 96, 0.6);
@@ -630,7 +647,19 @@
     for (let x = 6; x < SEG; x += 22 + Math.floor(rnd() * 8)) {
       fr(c, x, GROUND + 14, 4, H - GROUND - 14, '#4a2f1d');
       fr(c, x, GROUND + 14, 1, H - GROUND - 14, '#6b4a2e');
+      fr(c, x + 3, GROUND + 14, 1, H - GROUND - 14, '#2e1c10');
+      // barnacle band and water line
+      for (let y = GROUND + 40; y < H; y += 9) fr(c, x - 1, y, 6, 2, '#8a8270');
+      fr(c, x - 1, 232, 6, 1, '#f0a070');
     }
+    // Sunset glints on the water between pilings
+    for (let i = 0; i < 90; i++) {
+      const x = Math.floor(rnd() * SEG);
+      const y = 232 + Math.floor(rnd() * 36);
+      fr(c, x, y, 3 + Math.floor(rnd() * 5), 1, rnd() < 0.5 ? '#ffd27a' : '#ffb070');
+    }
+    // Deck plank seams
+    for (let x = 0; x < SEG; x += 20) fr(c, x, GROUND + 1, 1, 11, '#5a3822');
   }
 
   // ---------- sprites ----------
@@ -943,25 +972,74 @@
     for (const k of POSE_KEYS) player.pose[k] += (T[k] - player.pose[k]) * 0.5;
   }
 
-  const ROBBER_ROWS = [
-    '....bbbbbb....',
-    '...bbbbbbbb...',
-    '..bbbbbbbbbb..',
-    '.bbbbbbbbbbbb.',
-    '..bkkkkkkkkb..',
-    '..bkyykkyykb..',
-    '..bkkkkkkkkb..',
-    '..bmmmmmmmmb..',
-    '.gggGGgggGggg.',
-    'gggggggggggggg',
-    'gGggggggggggGg',
-    'gGggggggggggGg',
-    'gggggggggggggg',
-    'gGggggggggggGg',
-    '.gggggggggggg.',
-    '..pppppppppp..',
-  ];
-  const ROBBER_PAL = { b: '#151515', k: '#c98f63', y: '#ffffff', m: '#b3262e', g: '#4a4f5c', G: '#353a46', p: COL.robberPants };
+  // Robber top half, painted at 1 px: hooded hoodie with shading, drawstrings, balaclava, eyes, money sack.
+  // Local origin is the neck. The torso runs y 0..8 and the head sits above it.
+  function paintRobber(c) {
+    const HOOD = '#4a4f5c';
+    const HOOD_D = '#2a2f39';
+    const HOOD_L = '#6c7282';
+    for (let y = 0; y <= 8; y++) {
+      const hw = Math.round(7 - y * 0.12);
+      fr(c, -hw, y, hw * 2, 1, HOOD);
+      fr(c, -hw, y, 1, 1, HOOD_D);
+      fr(c, hw - 1, y, 1, 1, HOOD_D);
+      if (y < 3) fr(c, -hw + 2, y, hw - 3, 1, HOOD_L);
+    }
+    fr(c, -5, 4, 10, 1, HOOD_D);
+    fr(c, -3, 5, 6, 2, '#353a46');
+    fr(c, -3, 5, 6, 1, '#3f4553');
+    fr(c, -2, 1, 1, 5, '#e9e6dc');
+    fr(c, 1, 1, 1, 5, '#e9e6dc');
+    // Hood behind the head
+    blob(c, 0, -7, 6, HOOD_D);
+    blob(c, 0, -7, 5, HOOD);
+    fr(c, -4, -11, 3, 1, HOOD_L);
+    // Face and lit cheek
+    blob(c, 0, -6, 4.5, '#c98f63');
+    fr(c, 2, -5, 2, 4, '#9c6a46');
+    // Black balaclava over the lower face
+    fr(c, -4, -3, 8, 1, '#1d1d22');
+    fr(c, -4, -2, 8, 2, '#1d1d22');
+    fr(c, -3, 0, 6, 1, '#1d1d22');
+    fr(c, -4, -3, 1, 1, '#34343c');
+    // Eyes and scowl
+    fr(c, -3, -7, 2, 2, '#ffffff');
+    fr(c, 1, -7, 2, 2, '#ffffff');
+    fr(c, -2, -7, 1, 2, '#111111');
+    fr(c, 2, -7, 1, 2, '#111111');
+    fr(c, -3, -9, 3, 1, '#2a1a10');
+    fr(c, 1, -9, 3, 1, '#2a1a10');
+    // Money sack over the back shoulder
+    blob(c, -10, 2, 3.2, '#e8e0c8');
+    fr(c, -12, 1, 4, 1, '#bfb391');
+    fr(c, -11, -2, 2, 2, '#9c8a5a');
+    fr(c, -10, 2, 1, 2, '#e8b13a');
+  }
+
+  // Dark outline around a sprite canvas. The result is one pixel larger, so the sprite origin shifts by +1.
+  function outlineCanvas(src, col = '#0b0912') {
+    const w = src.width;
+    const h = src.height;
+    const sil = makeLayer(w, h);
+    const sc = sil.getContext('2d');
+    sc.drawImage(src, 0, 0);
+    sc.globalCompositeOperation = 'source-in';
+    sc.fillStyle = col;
+    sc.fillRect(0, 0, w, h);
+    const out = makeLayer(w + 2, h + 2);
+    const oc = out.getContext('2d');
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) oc.drawImage(sil, dx + 1, dy + 1);
+    oc.drawImage(src, 1, 1);
+    return out;
+  }
+
+  const robberTop = (() => {
+    const cv = makeLayer(30, 30);
+    const cc = cv.getContext('2d');
+    cc.translate(15, 15);
+    paintRobber(cc);
+    return outlineCanvas(cv);
+  })();
 
   const HEART_ROWS = ['.XX.XX.', 'XXXXXXX', 'XXXXXXX', '.XXXXX.', '..XXX..', '...X...'];
 
@@ -1420,11 +1498,7 @@
     fr(ctx, -sw, -12, 4, 12, COL.robberPants);
     fr(ctx, -5 + sw, -1, 6, 1, COL.robberShoe);
     fr(ctx, -1 - sw, -1, 6, 1, COL.robberShoe);
-    ctx.drawImage(robberTop, -7, -28);
-    // Money sack over the back shoulder
-    fr(ctx, -11, -22, 5, 7, '#e8e0c8');
-    fr(ctx, -11, -23, 5, 1, '#9c8a5a');
-    fr(ctx, -10, -18, 3, 1, '#e8b13a');
+    ctx.drawImage(robberTop, -16, -36);
     ctx.restore();
   }
 
@@ -1625,7 +1699,6 @@
   });
 
   const headImg = makeSprite(HEAD_ROWS, HEAD_PAL);
-  const robberTop = spriteCanvas(ROBBER_ROWS, ROBBER_PAL);
   const heartImg = spriteCanvas(HEART_ROWS, { X: '#e0484f' });
 
   // ---------- main menu and customize ----------
@@ -2619,6 +2692,8 @@
   function startVictory() {
     flow.phase = 'victory';
     flow.t = 0;
+    // The next level is fixed here, so a level change during the ride cannot push the index past the end.
+    flow.next = Math.min(state.level + 1, LEVELS.length - 1);
     robbers = [];
     boards = [];
     keys.clear();
@@ -2667,7 +2742,7 @@
     updatePose();
     player.animT++;
     if (flow.phase === 'victory' && flow.t >= 150) startSurf();
-    else if (flow.phase === 'surf' && flow.t >= 480) enterLevel(state.level + 1);
+    else if (flow.phase === 'surf' && flow.t >= 480) enterLevel(flow.next);
   }
 
   function drawVictory() {
@@ -2715,6 +2790,7 @@
   if (new URLSearchParams(location.search).has('debug')) {
     window.sbDebug = {
       state, LEVELS, startLevel, startGame, flow, fight, cut, startFight, startCutscene, startVictory, enterLevel,
+      ATK, newFighter, resolveHit, fightStep,
       get robbers() { return robbers; }, get player() { return player; }, get cooldown() { return throwCooldown; },
     };
   }
