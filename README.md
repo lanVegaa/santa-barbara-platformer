@@ -14,6 +14,9 @@
   - Title screen with PLAY and CUSTOMIZE (hat, shirt, legs, and board; saved locally)
   - Three levels: State Street, Beach, and Santa Barbara Pier
   - Throw cooldown bar (0.25 s) and aim reticle with a dotted trajectory preview
+  - Victory card after each of the first two levels, then a surf ride along the coast to the next level
+  - Pier cutscene: Chad celebrates, the boss tackles him, the board flies off, and they crash into the aquarium
+  - Hand-to-hand boss fight in the aquarium with SF2-style health bars and a round timer
 
 ## Title Screen and Customize
 - **Title screen**: PLAY starts the game. CUSTOMIZE opens the look screen.
@@ -31,7 +34,10 @@
 2. **Beach**: 60 robbers in waves of 4 to 7, at a faster pace
 3. **Santa Barbara Pier**: 100 robbers in waves of 3 to 5, at a slower pace, at dusk
 
-A level is cleared when all of its robbers have come out and been stopped. Clearing the Pier wins the game.
+A level is cleared when all of its robbers have come out and been stopped.
+- **After State Street and Beach**: a "VICTORY!" card, then the surfer rides a wave along the coast with the next level's name shown.
+- **After the Pier's robbers**: a cutscene. Chad raises his arms, the Crime Boss runs in from off-screen and tackles him, the board flies away, and both crash into the aquarium. The screen then switches to the boss fight.
+- **Boss fight**: Chad vs Crime Boss. Each has a 100-point health bar and a 99-second round timer. Beating the boss wins the game. If time runs out, the fighter with more health wins.
 
 ## Controls
 - **A / D**: move left / right
@@ -41,6 +47,13 @@ A level is cleared when all of its robbers have come out and been stopped. Clear
 - **Menu**: W/S or arrow keys to select, Enter or click to choose, A/D to change a style, Q/E to change a colour
 - **R, click, or Space**: restart after a game over
 
+### Boss fight controls
+- **Left click**: punch (high, short reach)
+- **Right click (hold)**: block. Blocked hits do 20% damage.
+- **Space (hold)**: duck. Ducking dodges high punches. Sweeps are low and still hit a ducking fighter.
+- **A / D**: step toward or away from the boss
+- The Crime Boss punches, hooks, sweeps, blocks, and ducks. He reacts to punches that start close to him.
+
 ## URLs
 - **Local dev**: http://localhost:3000/
 - **Sandbox preview**: served through the sandbox port 3000 URL
@@ -49,7 +62,7 @@ A level is cleared when all of its robbers have come out and been stopped. Clear
 ## Project Structure
 - `src/index.tsx`: Hono route that renders the page and canvas
 - `src/renderer.tsx`: JSX HTML shell
-- `public/static/game.js`: game loop, physics, AI, input, menus, and procedural pixel art (canvas, no dependencies)
+- `public/static/game.js`: game loop, physics, AI, input, menus, level flow, cutscene, boss fight, and procedural pixel art (canvas, no dependencies)
 - `public/static/style.css`: page and canvas styling
 
 ## Data Architecture
@@ -64,12 +77,12 @@ A level is cleared when all of its robbers have come out and been stopped. Clear
 - Mobile touch controls
 
 ## Recommended Next Steps
-1. Hand-pixel the surfer and robber sprites at higher resolution
+1. Upgrade the platformer surfer, robbers, and State Street, Beach, and Pier backgrounds to higher detail (the fighter art is the first step)
 2. Add a pause key
 3. Add high-score storage (D1 for the hosted version)
 4. Add touch controls for mobile
 
 ## Deployment
 - **Platform**: Cloudflare Pages (Hono + Vite build)
-- **Status**: Local build passes. Not yet deployed to Cloudflare.
-- **Last Updated**: 2026-12-03
+- **Status**: Local build passes. Not yet deployed. Deploy path (Cloudflare BYOK or Genspark hosted) is waiting on the owner's choice.
+- **Last Updated**: 2026-12-04

@@ -1008,6 +1008,13 @@
     state.invuln = 60;
     state.transT = 0;
     state.bannerT = 0;
+    flow.phase = 'play';
+    flow.t = 0;
+    fight.active = false;
+    fight.punchQ = false;
+    fight.blockHeld = false;
+    fight.koWho = '';
+    fight.msg = '';
     startLevel(0);
   }
 
@@ -1036,13 +1043,18 @@
     }
     keys.add(e.code);
     if (e.code === 'KeyW' || e.code === 'Space' || e.code === 'ArrowUp') {
-      jumpQueued = true;
+      // In the fight Space ducks (read from keys each frame) and does not jump.
       if (finished()) resetGame();
+      else if (flow.phase === 'play') jumpQueued = true;
     }
     if (e.code === 'KeyR' && finished()) resetGame();
   });
   addEventListener('keyup', (e) => keys.delete(e.code));
-  addEventListener('blur', () => keys.clear());
+  addEventListener('blur', () => {
+    keys.clear();
+    fight.blockHeld = false;
+    fight.punchQ = false;
+  });
 
   const toCanvas = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -1056,6 +1068,11 @@
   });
   canvas.addEventListener('mouseleave', () => { mouse.inside = false; });
   canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 2 && state.screen === 'play' && flow.phase === 'fight') {
+      e.preventDefault();
+      fight.blockHeld = true;
+      return;
+    }
     if (e.button !== 0) return;
     e.preventDefault();
     canvas.focus();
@@ -1072,7 +1089,15 @@
       resetGame();
       return;
     }
+    if (flow.phase === 'fight') {
+      fight.punchQ = true;
+      return;
+    }
+    if (flow.phase !== 'play') return;
     throwQueued = true;
+  });
+  addEventListener('mouseup', (e) => {
+    if (e.button === 2) fight.blockHeld = false;
   });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -1225,11 +1250,6 @@
   // Robbers come out until the level total has spawned. The level ends once the field is clear.
   function updateLevelFlow() {
     const L = LEVELS[state.level];
-    if (state.transT > 0) {
-      state.transT--;
-      if (state.transT === 0) startLevel(state.level + 1);
-      return;
-    }
     if (state.spawned < L.total) {
       state.waveTimer--;
       if (state.waveTimer <= 0) {
@@ -1237,13 +1257,8 @@
         state.waveTimer = nextWaveFrames();
       }
     } else if (robbers.length === 0) {
-      if (state.level < LEVELS.length - 1) {
-        state.transT = 200;
-        state.banner = `${L.name} CLEAR`;
-        state.bannerT = 200;
-      } else {
-        state.won = true;
-      }
+      if (state.level < LEVELS.length - 1) startVictory();
+      else startCutscene();
     }
   }
 
@@ -1297,6 +1312,20 @@
       updatePose();
       return;
     }
+    if (flow.phase === 'victory' || flow.phase === 'surf') {
+      updateTransition();
+      return;
+    }
+    if (flow.phase === 'cutscene') {
+      updateCutscene();
+      return;
+    }
+    if (flow.phase === 'fight') {
+      updateParticles();
+      fightStep();
+      return;
+    }
+
     if (finished()) {
       updateParticles();
       return;
@@ -1536,6 +1565,19 @@
       renderMenu();
       return;
     }
+    if (flow.phase === 'fight' || flow.phase === 'end') {
+      drawFightScreen();
+      if (state.won) drawWin();
+      return;
+    }
+    if (flow.phase === 'cutscene') {
+      drawCutscene();
+      return;
+    }
+    if (flow.phase === 'surf') {
+      drawSurfTransit();
+      return;
+    }
     const cam = camR();
     const art = levelArt[state.level];
     ctx.drawImage(art.sky, 0, 0);
@@ -1550,6 +1592,7 @@
     drawHUD();
     if (state.over) drawGameOver();
     if (state.won) drawWin();
+    if (flow.phase === 'victory') drawVictory();
   }
 
   // ---------- build assets ----------
@@ -1664,6 +1707,11 @@
     player.throwF = -1;
     player.facing = 1;
     state.invuln = 0;
+    flow.phase = 'play';
+    flow.t = 0;
+    fight.active = false;
+    fight.punchQ = false;
+    fight.blockHeld = false;
     boards = [];
     robbers = [];
     particles = [];
@@ -1811,10 +1859,864 @@
     }
   }
 
+  // ---------- fight: fighter painter ----------
+  // Each fighter is painted at 1 px per unit into a 120x130 canvas with its feet at (60, 128).
+  // The canvas then gets a dark outline and is drawn to the screen at its feet.
+  const FW = 120;
+  const FH = 130;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const clampN = (v, a, b) => Math.max(a, Math.min(b, v));
+  const fCanvas = makeLayer(FW, FH);
+  const fCtx = fCanvas.getContext('2d');
+  const fSil = makeLayer(FW, FH);
+  const fSilCtx = fSil.getContext('2d');
+  const fOut = makeLayer(FW, FH);
+  const fOutCtx = fOut.getContext('2d');
+  [fCtx, fSilCtx, fOutCtx].forEach((x) => { x.imageSmoothingEnabled = false; });
+
+  const BOSS_SKIN = { base: '#c98a5e', light: '#e2a77c', shade: '#a6684a', deep: '#6e3a24' };
+  const BOSS_FAR = { base: '#a86c49', light: '#c98a5e', shade: '#8a5238', deep: '#5e2f1d' };
+  const BOSS_PANTS = '#2b2b30';
+
+  // Joint positions in fighter space. Feet sit at y = 0 and the fighter faces +x. s is the body scale.
+  function fighterJoints(f, s) {
+    const c = f.crouch;
+    const lean = f.lean - f.recoil * 5;
+    const hipY = lerp(-46, -26, c) * s;
+    const shY = hipY - 34 * s;
+    const walk = Math.sin(f.step) * 5 * (1 - c);
+    const kneeY = lerp(-24, -12, c) * s;
+    return {
+      lean,
+      hipY,
+      shY,
+      headX: lean * 0.8,
+      headY: shY - 15 * s,
+      hipF: [7 * s, hipY],
+      hipB: [-7 * s, hipY],
+      kneeF: [lerp(9, 20, c) * s, kneeY],
+      kneeB: [lerp(-8, 14, c) * s, kneeY],
+      ankleF: [lerp(9, 13, c) * s + walk, -3],
+      ankleB: [lerp(-10, -15, c) * s - walk, -3],
+    };
+  }
+
+  // Arm targets relative to the shoulder: elbow (e) and fist (h). side +1 is the near arm, -1 the far arm.
+  function armTargets(f, side) {
+    if (f.victory) return side > 0 ? { e: [9, -12], h: [11, -30] } : { e: [-9, -12], h: [-11, -30] };
+    if (f.guard) return side > 0 ? { e: [8, 3], h: [11, -12] } : { e: [-3, 4], h: [3, -15] };
+    if (side < 0) return { e: [-7, 12], h: [3, 6] };
+    const e = f.extend;
+    return { e: [lerp(7, 16, e), lerp(12, 3, e)], h: [lerp(13, 34, e), lerp(4, f.low ? 9 : -1, e)] };
+  }
+
+  // One leg: skin underneath, then jeans, or shorts over the upper leg (with white stripes for sport shorts), then a boot.
+  function paintLeg(c, hip, knee, ankle, skin, pants, shorts, sport, s) {
+    limb(c, hip[0], hip[1], knee[0], knee[1], 6 * s, 5 * s, 1, skin.base, skin.light, skin.shade);
+    limb(c, knee[0], knee[1], ankle[0], ankle[1], 5 * s, 3.5 * s, 0.8, skin.base, skin.light, skin.shade);
+    if (shorts) {
+      const ex = lerp(hip[0], knee[0], 0.55);
+      const ey = lerp(hip[1], knee[1], 0.55);
+      limb(c, hip[0], hip[1], ex, ey, 8 * s, 7 * s, 1, pants.base, pants.light, pants.shade);
+      if (sport) {
+        const dx = ex - hip[0];
+        const dy = ey - hip[1];
+        const len = Math.hypot(dx, dy) || 1;
+        const nx = (-dy / len) * 2.5;
+        const ny = (dx / len) * 2.5;
+        for (let i = 0; i <= len; i++) {
+          const u = i / len;
+          for (const k of [-1, 1]) fr(c, hip[0] + dx * u + nx * k, hip[1] + dy * u + ny * k, 1, 1, '#f4f4f4');
+        }
+      }
+    } else {
+      limb(c, hip[0], hip[1], knee[0], knee[1], 8 * s, 7 * s, 1, pants.base, pants.light, pants.shade);
+      limb(c, knee[0], knee[1], ankle[0], ankle[1], 7 * s, 5.5 * s, 1, pants.base, pants.light, pants.shade);
+    }
+    fr(c, ankle[0] - 3, -4, 9, 4, '#2a1f18');
+    fr(c, ankle[0] - 3, -1, 10, 1, '#0b0908');
+  }
+
+  // Torso rows from shoulders to waist, with pecs and abs for bare or tee-shirt torsos.
+  // The boss wears a black and white striped tank with no sleeves.
+  function paintTorso(c, J, s, boss, pants, skin, shirtHex) {
+    const top = Math.round(J.shY);
+    const bot = Math.round(J.hipY - 3 * s);
+    const rows = Math.max(6, bot - top);
+    const base = (boss ? 16 : 11) * s;
+    const T = shirtHex ? tones(shirtHex) : skin;
+    for (let i = 0; i <= rows; i++) {
+      const t = i / rows;
+      const y = top + i;
+      const hw = Math.round(base * (1 - 0.18 * t) + (t < 0.2 ? 2 * Math.sin((Math.PI * t) / 0.2) : 0));
+      const cx = Math.round(J.lean * (1 - t) * 0.7);
+      const x0 = cx - hw;
+      const w = hw * 2;
+      if (boss) {
+        for (let x = 0; x < w; x++) fr(c, x0 + x, y, 1, 1, Math.floor(x / 3) % 2 ? '#f0f0ea' : '#141414');
+        fr(c, x0, y, 1, 1, '#2a2a2a');
+        fr(c, x0 + w - 1, y, 1, 1, '#2a2a2a');
+      } else {
+        fr(c, x0, y, w, 1, T.base);
+        fr(c, x0, y, 1, 1, T.deep);
+        fr(c, x0 + w - 1, y, 1, 1, T.shade);
+        if (t < 0.3) fr(c, x0 + 2, y, Math.max(2, Math.round(hw * 0.7)), 1, T.light);
+        if (!shirtHex) {
+          if (t > 0.14 && t < 0.3) {
+            fr(c, x0 + 3, y, w - 6, 1, T.shade);
+            fr(c, cx, y, 1, 1, T.deep);
+          }
+          if (t > 0.42 && t < 0.92) {
+            fr(c, cx, y, 1, 1, T.shade);
+            fr(c, x0 + 2, y, 2, 1, T.shade);
+            fr(c, x0 + w - 4, y, 2, 1, T.shade);
+            if (i % 5 === 0) fr(c, x0 + 3, y, w - 6, 1, T.shade);
+          }
+        } else if (t > 0.93) {
+          fr(c, x0, y, w, 1, T.deep);
+        }
+      }
+    }
+    const wb = Math.round(base * 0.82);
+    fr(c, -wb, bot, wb * 2, 2, pants.deep);
+  }
+
+  // Head with hair, face shading and eyes. The boss wears sunglasses and a scowl.
+  function paintHead(c, J, s, boss) {
+    const hx = Math.round(J.headX);
+    const hy = Math.round(J.headY);
+    const r = Math.round(9 * s);
+    const skin = boss ? BOSS_SKIN : SK;
+    const hair = boss ? '#2a1d14' : '#e7b84a';
+    const hairHi = boss ? '#4a3626' : '#fff0a0';
+    const hairDk = boss ? '#17100a' : '#a8741a';
+    blob(c, hx - 1, hy - 2, r + 1.5, hair);
+    if (!boss) {
+      fr(c, hx - 5, hy - r - 3, 4, 2, hairHi);
+      fr(c, hx - 1, hy - r - 2, 3, 1, hairHi);
+    }
+    blob(c, hx + 1, hy + 2, r - 1, skin.base);
+    fr(c, hx - r + 1, hy + 2, 3, 4, skin.shade);
+    fr(c, hx - r + 2, hy + r - 2, 2 * r - 4, 1, skin.shade);
+    if (boss) {
+      fr(c, hx - 2, hy - 1, 8, 3, '#0e0e12');
+      fr(c, hx - 1, hy, 2, 1, '#5a6a84');
+      fr(c, hx + 4, hy, 2, 1, '#5a6a84');
+      fr(c, hx + 2, hy - 3, 3, 1, hairDk);
+      fr(c, hx + 4, hy - 2, 2, 1, hairDk);
+    } else {
+      fr(c, hx + 2, hy, 2, 2, '#f7f7f2');
+      fr(c, hx + 3, hy, 1, 1, '#1d2a3a');
+      fr(c, hx - 2, hy, 2, 2, '#e4e4dc');
+      fr(c, hx - 1, hy, 1, 1, '#1d2a3a');
+      fr(c, hx + 2, hy - 2, 3, 1, hairDk);
+    }
+    fr(c, hx + 5, hy + 2, 1, 3, skin.shade);
+    if (boss) {
+      fr(c, hx + 2, hy + 6, 3, 1, skin.deep);
+      fr(c, hx + 5, hy + 5, 1, 1, skin.deep);
+    } else {
+      fr(c, hx + 2, hy + 6, 3, 1, '#8a3a2a');
+    }
+  }
+
+  // One arm: upper arm (sleeve colour if given), forearm and fist. Boss arms are bare and muscled.
+  function paintArm(c, sx, sy, tg, s, skin, sleeve, recoil, boss) {
+    const drop = recoil * 5 * s;
+    const ex = sx + tg.e[0] * s;
+    const ey = sy + tg.e[1] * s + drop * 0.5;
+    const hx = sx + tg.h[0] * s;
+    const hy = sy + tg.h[1] * s + drop;
+    const up = sleeve || skin;
+    limb(c, sx, sy, ex, ey, (boss ? 7 : 6) * s, 5 * s, boss ? 2 : 1, up.base, up.light, up.shade);
+    limb(c, ex, ey, hx, hy, 5 * s, 4 * s, 0.6, skin.base, skin.light, skin.shade);
+    if (boss) fr(c, Math.round((sx + ex) / 2) - 1, Math.round((sy + ey) / 2) - 1, 2, 2, skin.light);
+    blob(c, hx, hy, 3.5 * s, skin.base);
+    fr(c, Math.round(hx) + 1, Math.round(hy) - 2, 2, 3, skin.shade);
+  }
+
+  // Paints one fighter in local space. Chad's outfit comes from the customize choices.
+  function paintFighter(c, f) {
+    const boss = f.kind === 'boss';
+    const s = boss ? 1.12 : 1;
+    const J = fighterJoints(f, s);
+    const skin = boss ? BOSS_SKIN : SK;
+    const farSkin = boss ? BOSS_FAR : SK_FAR;
+    const legHex = boss ? BOSS_PANTS : PALETTE[custom.legsColor].hex;
+    const pants = tones(legHex);
+    const pantsFar = tones(legHex, -28);
+    const shorts = !boss && custom.legs > 0;
+    const sport = !boss && custom.legs === 2;
+    const shirtHex = !boss && custom.shirt > 0 ? PALETTE[custom.shirtColor].hex : null;
+    const sleeve = shirtHex ? tones(shirtHex) : null;
+    const sleeveFar = shirtHex ? tones(shirtHex, -28) : null;
+    const shoulderY = J.shY + 4 * s;
+    const farX = J.lean * 0.6 - 10 * s;
+    const nearX = J.lean * 0.6 + 10 * s;
+
+    paintLeg(c, J.hipB, J.kneeB, J.ankleB, farSkin, pantsFar, shorts, sport, s);
+    paintArm(c, farX, shoulderY, armTargets(f, -1), s, farSkin, sleeveFar, f.recoil, boss);
+    paintLeg(c, J.hipF, J.kneeF, J.ankleF, skin, pants, shorts, sport, s);
+    paintTorso(c, J, s, boss, pants, skin, shirtHex);
+    paintHead(c, J, s, boss);
+    if (!boss && custom.hat > 0) drawHat(c, custom.hat, PALETTE[custom.hatColor].hex, J.headX, J.headY + 19);
+    paintArm(c, nearX, shoulderY, armTargets(f, 1), s, skin, sleeve, f.recoil, boss);
+  }
+
+  // Paints a fighter, adds a dark outline and a hit flash, then draws it with its feet at (x, floorY).
+  function drawFighter(f, x, floorY) {
+    fCtx.clearRect(0, 0, FW, FH);
+    fCtx.save();
+    fCtx.translate(FW / 2, FH - 2);
+    fCtx.rotate(f.tilt || 0);
+    fCtx.scale(f.facing, 1);
+    paintFighter(fCtx, f);
+    fCtx.restore();
+    if (f.flash > 0 && f.flash % 2 === 0) {
+      fCtx.globalCompositeOperation = 'source-atop';
+      fCtx.fillStyle = 'rgba(255,255,255,0.75)';
+      fCtx.fillRect(0, 0, FW, FH);
+      fCtx.globalCompositeOperation = 'source-over';
+    }
+    fSilCtx.clearRect(0, 0, FW, FH);
+    fSilCtx.drawImage(fCanvas, 0, 0);
+    fSilCtx.globalCompositeOperation = 'source-in';
+    fSilCtx.fillStyle = '#0b0912';
+    fSilCtx.fillRect(0, 0, FW, FH);
+    fSilCtx.globalCompositeOperation = 'source-over';
+    fOutCtx.clearRect(0, 0, FW, FH);
+    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) fOutCtx.drawImage(fSil, dx, dy);
+    fOutCtx.drawImage(fCanvas, 0, 0);
+    ctx.drawImage(fOut, Math.round(x - FW / 2), Math.round(floorY - (FH - 2)));
+  }
+
+
+  // ---------- fight: Chad vs Crime Boss ----------
+  // Rules: punches are high. Duck dodges high attacks. Sweeps are low and hit a ducking fighter.
+  // Block (right-click held) cuts damage to a fifth and stops every hit.
+  const FIGHT_FLOOR = 226;
+  const ATK = {
+    punch: { wind: 3, active: [4, 7], rec: 8, range: 44, dmg: 6 },
+    jab: { wind: 8, active: [9, 12], rec: 12, range: 46, dmg: 7 },
+    hook: { wind: 16, active: [17, 22], rec: 20, range: 52, dmg: 12 },
+    sweep: { wind: 14, active: [15, 20], rec: 18, range: 50, dmg: 9, low: true },
+  };
+  const flow = { phase: 'play', t: 0 };
+  const cut = { chad: null, boss: null, board: null, fall: 0, shake: 0, tackled: false, crash: 0, tank: 0 };
+  const fight = {
+    active: false, intro: 0, flashIn: 0, timer: 99, timerF: 0,
+    punchQ: false, blockHeld: false, koT: 0, koWho: '', msg: '',
+    p: null, b: null, fish: [], bubbles: [],
+  };
+
+  function newFighter(kind, x, facing) {
+    return {
+      kind, x, facing, hp: 100, lag: 100, st: 'idle', t: 0, wait: 30,
+      crouch: 0, lean: 0, recoil: 0, step: 0, extend: 0, kick: 0,
+      hit: false, flash: 0, victory: false, tilt: 0, guard: false, low: false,
+    };
+  }
+
+  function setSt(f, st) {
+    f.st = st;
+    f.t = 0;
+    f.extend = 0;
+    f.kick = 0;
+    f.hit = false;
+    f.lean = 0;
+  }
+
+  // Shared per-frame body state: crouch easing, recoil decay, timers, health lag.
+  function tickBody(f) {
+    const cT = f.st === 'duck' ? 1 : f.st === 'sweep' ? 0.6 : 0;
+    f.crouch += (cT - f.crouch) * 0.3;
+    f.guard = f.st === 'block';
+    f.low = f.st === 'sweep';
+    f.recoil *= 0.82;
+    if (f.flash > 0) f.flash--;
+    if (f.st === 'walk') f.step += 0.35;
+    if (!ATK[f.st]) f.t++;
+    if (f.st === 'ko') f.tilt = -f.facing * Math.min(1.45, (f.t / 25) * 1.45);
+    f.lag = f.hp < f.lag ? f.lag + (f.hp - f.lag) * 0.04 : f.hp;
+  }
+
+  function spark(x, y, col) {
+    burst(x, y, '#ffffff', col, 8);
+  }
+
+  // Resolves one attack against a defender.
+  function resolveHit(att, def, a) {
+    if (def.st === 'ko') return;
+    if (!a.low && def.st === 'duck') {
+      burst(def.x, FIGHT_FLOOR - 30, '#ffffff', '#cfe9f5', 4);
+      return;
+    }
+    const blocked = def.st === 'block';
+    const dmg = blocked ? Math.ceil(a.dmg * 0.2) : a.dmg;
+    def.hp = Math.max(0, def.hp - dmg);
+    def.flash = blocked ? 4 : 8;
+    spark(def.x, FIGHT_FLOOR - 40, blocked ? '#9fe0ff' : '#ffe27a');
+    if (blocked) {
+      def.recoil = 0.25;
+      return;
+    }
+    def.recoil = 1;
+    if (def.hp <= 0) {
+      setSt(def, 'ko');
+      fight.koT = 0;
+      fight.koWho = def.kind;
+      return;
+    }
+    setSt(def, 'hurt');
+    def.x = clampN(def.x + att.facing * 6, 24, W - 24);
+  }
+
+  // Advances an attack. The hit check runs once, during the active frames.
+  function stepStrike(f, opp) {
+    const a = ATK[f.st];
+    f.t++;
+    const T = f.t;
+    f.extend = T < a.active[0] ? T / a.active[0] : T <= a.active[1] ? 1 : Math.max(0, 1 - (T - a.active[1]) / a.rec);
+    if (a.low) f.kick = f.extend;
+    f.lean = T >= a.active[0] && T <= a.active[1] ? 4 : 0;
+    if (!f.hit && T >= a.active[0] && T <= a.active[1] && Math.abs(opp.x - f.x) <= a.range) {
+      f.hit = true;
+      resolveHit(f, opp, a);
+    }
+    if (T >= a.active[1] + a.rec) setSt(f, 'idle');
+  }
+
+  function playerFightStep() {
+    const p = fight.p;
+    const b = fight.b;
+    const move = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0) - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    p.facing = b.x >= p.x ? 1 : -1;
+    if (p.st === 'hurt') {
+      if (p.t >= 16) setSt(p, 'idle');
+    } else if (p.st === 'punch') {
+      stepStrike(p, b);
+    } else if (p.st !== 'ko') {
+      if (fight.blockHeld) setSt(p, 'block');
+      else if (fight.punchQ) {
+        setSt(p, 'punch');
+        stepStrike(p, b);
+      } else if (keys.has('Space')) setSt(p, 'duck');
+      else if (move) setSt(p, 'walk');
+      else setSt(p, 'idle');
+      if (p.st === 'walk') p.x += move * RUN_SPEED * 0.8;
+    }
+    fight.punchQ = false;
+    p.x = clampN(p.x, 24, W - 24);
+  }
+
+  function bossStep() {
+    const b = fight.b;
+    const p = fight.p;
+    const d = Math.abs(p.x - b.x);
+    b.facing = p.x >= b.x ? 1 : -1;
+    if (b.st === 'hurt') {
+      if (b.t >= 18) {
+        setSt(b, 'idle');
+        b.wait = 10 + Math.floor(Math.random() * 14);
+      }
+    } else if (ATK[b.st]) {
+      stepStrike(b, p);
+    } else if (b.st === 'block' || b.st === 'duck') {
+      if (b.t >= 26) {
+        setSt(b, 'idle');
+        b.wait = 10 + Math.floor(Math.random() * 16);
+      }
+    } else if (b.st === 'walk') {
+      if (d <= 44) {
+        setSt(b, 'idle');
+        b.wait = 6;
+      } else b.x += b.facing * 1.5;
+    } else if (b.st === 'idle') {
+      if (p.st === 'punch' && p.t === 1 && d < 64) {
+        // Reacts to a punch that just started
+        const r = Math.random();
+        if (r < 0.4) setSt(b, 'block');
+        else if (r < 0.6) setSt(b, 'duck');
+      } else if (b.t >= b.wait) {
+        const r = Math.random();
+        if (d > 46) setSt(b, 'walk');
+        else if (r < 0.32) setSt(b, 'jab');
+        else if (r < 0.5) setSt(b, 'hook');
+        else if (r < 0.7) setSt(b, 'sweep');
+        else if (r < 0.84) setSt(b, 'duck');
+        else setSt(b, 'block');
+      }
+    }
+    if (b.st !== 'ko' && Math.abs(p.x - b.x) < 28) b.x = p.x - 28 * b.facing;
+    b.x = clampN(b.x, 24, W - 24);
+  }
+
+  function startFight() {
+    flow.phase = 'fight';
+    flow.t = 0;
+    fight.active = true;
+    fight.intro = 0;
+    fight.flashIn = 30;
+    fight.timer = 99;
+    fight.timerF = 0;
+    fight.koWho = '';
+    fight.koT = 0;
+    fight.msg = '';
+    fight.punchQ = false;
+    fight.blockHeld = false;
+    fight.p = newFighter('chad', 130, 1);
+    fight.b = newFighter('boss', 340, -1);
+    fight.fish = [];
+    for (let i = 0; i < 7; i++) {
+      fight.fish.push({
+        x: Math.random() * W, y: 40 + Math.random() * 130,
+        dir: Math.random() < 0.5 ? 1 : -1, sp: 0.3 + Math.random() * 0.6,
+        col: ['#ff8a3a', '#f4f4f4', '#ffd23a', '#7fd0ff'][i % 4],
+      });
+    }
+    fight.bubbles = [];
+    for (let i = 0; i < 14; i++) {
+      fight.bubbles.push({ x: Math.random() * W, y: Math.random() * FIGHT_FLOOR, r: 1 + Math.floor(Math.random() * 2), sp: 0.3 + Math.random() * 0.5 });
+    }
+  }
+
+  // Intro, then the round runs. KO and timeout decide the fight.
+  function fightStep() {
+    const p = fight.p;
+    const b = fight.b;
+    tickBody(p);
+    tickBody(b);
+    if (fight.flashIn > 0) fight.flashIn--;
+    fight.msg = '';
+    for (const f of fight.fish) {
+      f.x += f.dir * f.sp;
+      if (f.x < -12) f.x = W + 12;
+      if (f.x > W + 12) f.x = -12;
+    }
+    for (const bb of fight.bubbles) {
+      bb.y -= bb.sp;
+      if (bb.y < 14) {
+        bb.y = FIGHT_FLOOR - 4;
+        bb.x = Math.random() * W;
+      }
+    }
+    if (fight.intro < 120) {
+      fight.intro++;
+      fight.msg = fight.intro < 60 ? 'ROUND 1' : 'FIGHT!';
+      if (p.st !== 'idle') setSt(p, 'idle');
+      if (b.st !== 'idle') setSt(b, 'idle');
+      fight.punchQ = false;
+      return;
+    }
+    if (fight.koWho) {
+      fight.koT++;
+      if (fight.koT < 60) fight.msg = 'K.O.';
+      if (fight.koT > 120) {
+        if (fight.koWho === 'boss') winFight();
+        else startFight();
+      }
+      return;
+    }
+    playerFightStep();
+    bossStep();
+    if (++fight.timerF >= 60) {
+      fight.timerF = 0;
+      fight.timer--;
+      if (fight.timer <= 0) {
+        fight.koT = 0;
+        if (p.hp >= b.hp) {
+          fight.koWho = 'boss';
+          setSt(b, 'ko');
+        } else {
+          fight.koWho = 'chad';
+          setSt(p, 'ko');
+        }
+      }
+    }
+  }
+
+  function winFight() {
+    fight.active = false;
+    flow.phase = 'end';
+    state.won = true;
+  }
+
+
+  // ---------- fight stage: aquarium ----------
+  const mixHex = (a, b, t) => {
+    const rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+    const A = rgb(a);
+    const B = rgb(b);
+    const k = clampN(t, 0, 1);
+    const m = (j) => Math.round(lerp(A[j], B[j], k));
+    return `rgb(${m(0)},${m(1)},${m(2)})`;
+  };
+
+  let aquaArt = null;
+
+  // Static tank: teal water, light rays, glass pillars, seaweed, coral and a tiled floor at FIGHT_FLOOR.
+  function buildAquarium() {
+    const cv = makeLayer(W, H);
+    const c = cv.getContext('2d');
+    c.imageSmoothingEnabled = false;
+    for (let y = 0; y < FIGHT_FLOOR; y++) {
+      const t = y / FIGHT_FLOOR;
+      fr(c, 0, y, W, 1, t < 0.5 ? mixHex('#2a9ab5', '#1a6e8c', t * 2) : mixHex('#1a6e8c', '#0b3550', (t - 0.5) * 2));
+    }
+    c.fillStyle = 'rgba(200,250,255,0.08)';
+    for (let i = 0; i < 6; i++) {
+      const x = 30 + i * 84;
+      c.beginPath();
+      c.moveTo(x, 10);
+      c.lineTo(x + 24, 10);
+      c.lineTo(x + 70, FIGHT_FLOOR);
+      c.lineTo(x + 40, FIGHT_FLOOR);
+      c.closePath();
+      c.fill();
+    }
+    for (let x = 0; x < W; x += 120) {
+      fr(c, x, 10, 5, FIGHT_FLOOR - 10, 'rgba(180,240,255,0.20)');
+      fr(c, x + 5, 10, 1, FIGHT_FLOOR - 10, 'rgba(255,255,255,0.14)');
+    }
+    fr(c, 0, 0, W, 8, '#1b2f3a');
+    fr(c, 0, 8, W, 2, '#4a7584');
+    fr(c, 0, 10, W, 1, '#0a1a22');
+    for (let i = 0; i < 9; i++) {
+      const x = 14 + i * 56 + (i % 2) * 9;
+      const h = 46 + ((i * 37) % 40);
+      for (let y = 0; y < h; y++) {
+        const sx = x + Math.round(Math.sin(y * 0.22 + i) * 3);
+        fr(c, sx, FIGHT_FLOOR - 1 - y, 3, 1, y % 9 < 2 ? '#49b07a' : '#2e8b57');
+      }
+    }
+    [[58, '#ff7f6e'], [176, '#f2a04a'], [300, '#e0557a'], [424, '#ff9b8a']].forEach(([x, col]) => {
+      blob(c, x, FIGHT_FLOOR - 3, 5, col);
+      blob(c, x + 3, FIGHT_FLOOR - 6, 3, shade(col, 30));
+    });
+    for (let y = FIGHT_FLOOR; y < H; y++) {
+      fr(c, 0, y, W, 1, y === FIGHT_FLOOR ? '#f3e6c2' : mixHex('#c9b38a', '#9c8562', (y - FIGHT_FLOOR) / (H - FIGHT_FLOOR)));
+    }
+    for (let row = FIGHT_FLOOR + 7; row < H; row += 8) fr(c, 0, row, W, 1, '#7d6b4e');
+    for (let row = FIGHT_FLOOR + 1; row < H; row += 8) {
+      const off = (Math.floor((row - FIGHT_FLOOR) / 8) % 2) * 16;
+      for (let x = off; x < W; x += 32) fr(c, x, row, 1, 6, '#7d6b4e');
+    }
+    return cv;
+  }
+
+  function initAquarium() {
+    fight.fish = [];
+    for (let i = 0; i < 7; i++) {
+      fight.fish.push({
+        x: Math.random() * W, y: 40 + Math.random() * 130,
+        dir: Math.random() < 0.5 ? 1 : -1, sp: 0.3 + Math.random() * 0.6,
+        col: ['#ff8a3a', '#f4f4f4', '#ffd23a', '#7fd0ff'][i % 4],
+      });
+    }
+    fight.bubbles = [];
+    for (let i = 0; i < 14; i++) {
+      fight.bubbles.push({ x: Math.random() * W, y: Math.random() * FIGHT_FLOOR, r: 1 + Math.floor(Math.random() * 2), sp: 0.3 + Math.random() * 0.5 });
+    }
+  }
+
+  function stepAquarium() {
+    for (const f of fight.fish) {
+      f.x += f.dir * f.sp;
+      if (f.x < -12) f.x = W + 12;
+      if (f.x > W + 12) f.x = -12;
+    }
+    for (const bb of fight.bubbles) {
+      bb.y -= bb.sp;
+      if (bb.y < 14) {
+        bb.y = FIGHT_FLOOR - 4;
+        bb.x = Math.random() * W;
+      }
+    }
+  }
+
+  function drawFish(f) {
+    const x = Math.round(f.x);
+    const y = Math.round(f.y);
+    const d = f.dir;
+    const tailX = d > 0 ? x - 7 : x + 4;
+    const eyeX = d > 0 ? x + 2 : x - 3;
+    fr(ctx, tailX, y, 3, 4, shade(f.col, -35));
+    fr(ctx, x - 4, y, 8, 4, f.col);
+    fr(ctx, x - 4, y + 1, 8, 1, 'rgba(255,255,255,0.35)');
+    fr(ctx, x - 1, y - 1, 2, 1, shade(f.col, -20));
+    fr(ctx, eyeX, y + 1, 1, 1, '#111111');
+  }
+
+  function drawAquarium() {
+    if (!aquaArt) aquaArt = buildAquarium();
+    ctx.drawImage(aquaArt, 0, 0);
+    for (const f of fight.fish) drawFish(f);
+    for (const bb of fight.bubbles) fr(ctx, Math.round(bb.x), Math.round(bb.y), bb.r, bb.r, 'rgba(230,250,255,0.75)');
+  }
+
+  // SF2-style bars: lagged white damage trail, yellow health with orange lower half. Names and round timer.
+  function drawFightHUD() {
+    const p = fight.p;
+    const b = fight.b;
+    const BW = 186;
+    const BH = 12;
+    const BY = 18;
+    const bar = (x, f, left) => {
+      fr(ctx, x - 2, BY - 2, BW + 4, BH + 4, '#06060a');
+      fr(ctx, x, BY, BW, BH, '#4a0c0c');
+      const lagW = Math.round((BW * f.lag) / 100);
+      const hpW = Math.round((BW * f.hp) / 100);
+      const lx = left ? x : x + BW - lagW;
+      fr(ctx, lx, BY, lagW, BH, '#f4f4f4');
+      const hx = left ? x : x + BW - hpW;
+      fr(ctx, hx, BY, hpW, BH / 2, '#ffef5a');
+      fr(ctx, hx, BY + BH / 2, hpW, BH / 2, '#e09a1a');
+    };
+    bar(12, p, true);
+    bar(W - 12 - BW, b, false);
+    text('Chad', 12, 44, 'left', 10, '#ffe08a');
+    text('Crime Boss', W - 12, 44, 'right', 10, '#ffe08a');
+    fr(ctx, W / 2 - 20, 12, 40, 24, '#06060a');
+    fr(ctx, W / 2 - 18, 14, 36, 20, '#2a1a0a');
+    text(String(Math.max(0, fight.timer)).padStart(2, '0'), W / 2, 30, 'center', 16, '#ffef5a');
+    if (fight.msg) {
+      fr(ctx, 0, 108, W, 40, 'rgba(12,8,24,0.55)');
+      const ko = fight.msg === 'K.O.';
+      text(fight.msg, W / 2, 137, 'center', ko ? 28 : 24, ko ? '#ff5a4a' : '#ffef5a');
+    }
+  }
+
+  function drawFightScreen() {
+    drawAquarium();
+    const p = fight.p;
+    const b = fight.b;
+    fr(ctx, Math.round(p.x) - 14, FIGHT_FLOOR - 1, 28, 2, 'rgba(0,0,0,0.35)');
+    fr(ctx, Math.round(b.x) - 16, FIGHT_FLOOR - 1, 32, 2, 'rgba(0,0,0,0.35)');
+    drawFighter(p, p.x, FIGHT_FLOOR);
+    drawFighter(b, b.x, FIGHT_FLOOR);
+    drawParticles(0);
+    drawFightHUD();
+  }
+
+  // ---------- pier cutscene ----------
+  // Beats: Chad raises his arms, the boss runs in from off-screen and tackles him, the board flies off,
+  // both fall, and the scene fades into the aquarium where the fight starts.
+  function startCutscene() {
+    flow.phase = 'cutscene';
+    flow.t = 0;
+    robbers = [];
+    boards = [];
+    keys.clear();
+    jumpQueued = false;
+    throwQueued = false;
+    cut.chad = newFighter('chad', 210, 1);
+    cut.chad.victory = true;
+    cut.boss = newFighter('boss', W + 60, -1);
+    cut.boss.st = 'walk';
+    cut.board = { x: 231, y: GROUND - 100, vx: 0, vy: 0, angle: -Math.PI / 2, spin: 0, held: true };
+    cut.tackled = -1;
+    cut.shake = 0;
+    cut.crash = -1;
+    cut.tank = 0;
+    initAquarium();
+  }
+
+  function updateCutscene() {
+    const T = ++flow.t;
+    const c = cut.chad;
+    const b = cut.boss;
+    tickBody(c);
+    tickBody(b);
+    stepAquarium();
+    updateParticles();
+    if (cut.tackled < 0) {
+      // Beat 1 (0-90): Chad has beaten everyone and raises his arms. The board stays raised.
+      // Beat 2: the boss runs in from off-screen to the right.
+      if (T >= 90) {
+        b.x -= 4.4;
+        if (b.x <= c.x + 36) {
+          cut.tackled = T;
+          b.x = c.x + 36;
+          b.st = 'idle';
+          b.lean = 8;
+          b.extend = 1;
+          c.victory = false;
+          c.lean = -6;
+          // Beat 4: the board leaves Chad's hands.
+          cut.board = { x: c.x + 21, y: GROUND - 100, vx: 2.6, vy: -4.8, angle: cut.board.angle, spin: 0.22, held: false };
+          cut.shake = 7;
+          burst(c.x, GROUND - 20, '#ffffff', '#c8d8e0', 10);
+        }
+      }
+    } else {
+      const k = T - cut.tackled;
+      // Chad and the boss go over backwards together, to the left.
+      // Tilt is capped so the pair topples back onto the deck instead of sprawling through it.
+      c.tilt = Math.max(-0.9, c.tilt - 0.03);
+      b.tilt = Math.max(-0.7, b.tilt - 0.025);
+      if (k < 30) {
+        c.x -= 0.6;
+        b.x -= 0.6;
+      }
+      if (cut.board && !cut.board.held) {
+        cut.board.x += cut.board.vx;
+        cut.board.y += cut.board.vy;
+        cut.board.vy += 0.18;
+        cut.board.angle += cut.board.spin;
+      }
+      cut.shake *= 0.88;
+      // Beat 5: both crash into the aquarium. The scene fades to the tank and the fight starts.
+      if (k >= 50) {
+        if (cut.crash < 0) {
+          cut.crash = 0;
+          burst(c.x, FIGHT_FLOOR - 40, '#ffffff', '#9fe0ff', 14);
+          cut.shake = 9;
+        }
+        cut.crash++;
+        cut.tank = Math.min(1, cut.crash / 40);
+        cut.shake *= 0.9;
+        if (cut.crash >= 50) {
+          startFight();
+          return;
+        }
+      }
+    }
+    if (cut.board && cut.board.held) {
+      cut.board.x = c.x + 21;
+      cut.board.y = GROUND - 100;
+    }
+    c.x = clampN(c.x, 40, W);
+    b.x = clampN(b.x, 40, W + 80);
+  }
+
+  function drawCutscene() {
+    const floor = lerp(GROUND, FIGHT_FLOOR, cut.tank);
+    ctx.save();
+    if (cut.shake > 0.5) {
+      ctx.translate(Math.round((Math.random() - 0.5) * cut.shake), Math.round((Math.random() - 0.5) * cut.shake));
+    }
+    const art = levelArt[2];
+    ctx.drawImage(art.sky, 0, 0);
+    drawWrapped(art.mountain, 0);
+    drawWrapped(art.scene, 0);
+    if (cut.tank > 0) {
+      ctx.globalAlpha = cut.tank;
+      drawAquarium();
+      ctx.globalAlpha = 1;
+    }
+    const c = cut.chad;
+    const b = cut.boss;
+    fr(ctx, Math.round(c.x) - 14, Math.round(floor) - 1, 28, 2, 'rgba(0,0,0,0.35)');
+    fr(ctx, Math.round(b.x) - 16, Math.round(floor) - 1, 32, 2, 'rgba(0,0,0,0.35)');
+    drawFighter(c, c.x, floor);
+    if (cut.board) drawBoard(cut.board, 0);
+    drawFighter(b, b.x, floor);
+    drawParticles(0);
+    ctx.restore();
+  }
+
+  // ---------- victory card and surf transit ----------
+  function startVictory() {
+    flow.phase = 'victory';
+    flow.t = 0;
+    robbers = [];
+    boards = [];
+    keys.clear();
+    jumpQueued = false;
+    throwQueued = false;
+  }
+
+  function startSurf() {
+    flow.phase = 'surf';
+    flow.t = 0;
+    flow.ride = true;
+    state.invuln = 0;
+    robbers = [];
+    boards = [];
+  }
+
+  // Starts level i with the surfer back on the sand at the left edge.
+  function enterLevel(i) {
+    flow.phase = 'play';
+    flow.t = 0;
+    flow.ride = false;
+    startLevel(i);
+    player.x = 40;
+    player.y = GROUND;
+    player.vx = 0;
+    player.vy = 0;
+    player.kb = 0;
+    player.onGround = true;
+    player.wasOnGround = true;
+    player.landT = 0;
+    player.throwF = -1;
+    player.facing = 1;
+    camX = 0;
+    throwCooldown = 0;
+    jumpBuffer = 0;
+    coyote = 0;
+    jumpQueued = false;
+    throwQueued = false;
+    particles = [];
+    state.invuln = 60;
+  }
+
+  function updateTransition() {
+    flow.t++;
+    updateParticles();
+    updatePose();
+    player.animT++;
+    if (flow.phase === 'victory' && flow.t >= 150) startSurf();
+    else if (flow.phase === 'surf' && flow.t >= 480) enterLevel(state.level + 1);
+  }
+
+  function drawVictory() {
+    const a = Math.min(1, flow.t / 30);
+    fr(ctx, 0, 0, W, H, `rgba(8,4,16,${(0.55 * a).toFixed(2)})`);
+    text('VICTORY!', W / 2, H / 2 - 14, 'center', 38, '#ffe08a');
+    text(`${LEVELS[state.level].name} CLEARED`, W / 2, H / 2 + 12, 'center', 12, '#fff6d8');
+    text(`Robbers stopped: ${state.score}`, W / 2, H / 2 + 30, 'center', 10, '#d9cfa8');
+  }
+
+  // Surfer rides a wave along the coast toward the next level.
+  function drawSurfTransit() {
+    const T = flow.t;
+    const nextIdx = Math.min(state.level + 1, LEVELS.length - 1);
+    const next = levelArt[nextIdx];
+    ctx.drawImage(next.sky, 0, 0);
+    drawWrapped(next.mountain, T * 0.4);
+    const off = T * 2.4;
+    const waveY = (x) => Math.round(160 + Math.sin((x + off) * 0.03) * 4 + Math.sin((x + off) * 0.11 + 1.3) * 1.5);
+    for (let x = 0; x < W; x += 2) {
+      const y0 = waveY(x);
+      fr(ctx, x, y0, 2, H - y0, '#2a7fb8');
+      fr(ctx, x, y0 + 8, 2, H - y0 - 8, '#1d64a0');
+      fr(ctx, x, y0, 2, 2, '#f4fbff');
+      fr(ctx, x, y0 + 2, 2, 1, '#a9dcf2');
+    }
+    const cx = 150;
+    const sy = waveY(cx) - 1;
+    drawBoard({ x: cx, y: sy + 2, angle: 0 }, 0);
+    player.facing = 1;
+    drawSurfer(cx, sy);
+    if (T % 2 === 0) {
+      fr(ctx, cx - 14 - Math.floor(Math.random() * 8), sy - Math.floor(Math.random() * 6), 1, 1, '#ffffff');
+    }
+    text('SURFING THE COAST', W / 2, 30, 'center', 14, '#ffe08a');
+    text(`NEXT: ${LEVELS[nextIdx].name}`, W / 2, 46, 'center', 10, '#fff6d8');
+    fr(ctx, 60, 250, W - 120, 6, 'rgba(0,0,0,0.4)');
+    fr(ctx, 60, 250, Math.round(((W - 120) * T) / 480), 6, '#ffe08a');
+    if (T > 440) fr(ctx, 0, 0, W, H, `rgba(0,0,0,${Math.min(1, (T - 440) / 40).toFixed(2)})`);
+  }
+
+
   // ---------- loop ----------
   // ?debug=1 exposes state for the browser tests only.
   if (new URLSearchParams(location.search).has('debug')) {
-    window.sbDebug = { state, LEVELS, startLevel, startGame, get robbers() { return robbers; }, get player() { return player; }, get cooldown() { return throwCooldown; } };
+    window.sbDebug = {
+      state, LEVELS, startLevel, startGame, flow, fight, cut, startFight, startCutscene, startVictory, enterLevel,
+      get robbers() { return robbers; }, get player() { return player; }, get cooldown() { return throwCooldown; },
+    };
   }
   loadCustom();
   resetGame();
