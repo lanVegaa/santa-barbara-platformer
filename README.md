@@ -14,7 +14,7 @@
   - Title screen with PLAY and CUSTOMIZE (hat, shirt, legs, and board; saved locally)
   - Three levels: State Street, Beach, and Santa Barbara Pier
   - Throw cooldown bar (0.25 s) and aim reticle with a dotted trajectory preview
-  - Victory card after each of the first two levels, then a surf ride along the coast to the next level
+  - Victory card after State Street, then a surf ride along the coast to the Beach
   - Pier cutscene: Chad celebrates, the boss tackles him, the board flies off, and they crash into the aquarium
   - Hand-to-hand boss fight in the aquarium with SF2-style health bars and a round timer
   - Painted, outlined robbers and fighters; procedural beach wave sets and pier pilings with sunset glints
@@ -36,7 +36,8 @@
 3. **Santa Barbara Pier**: 100 robbers in waves of 3 to 5, at a slower pace, at dusk
 
 A level is cleared when all of its robbers have come out and been stopped.
-- **After State Street and Beach**: a "VICTORY!" card, then the surfer rides a wave along the coast with the next level's name shown.
+- **After State Street**: a "VICTORY!" card, then the surfer rides a wave along the coast to the Beach.
+- **After the Beach**: a "BEACH CLEAR" banner, then the Santa Barbara Pier starts. There is no victory card here.
 - **After the Pier's robbers**: a cutscene. Chad raises his arms, the Crime Boss runs in from off-screen and tackles him, the board flies away, and both crash into the aquarium. The screen then switches to the boss fight.
 - **Boss fight**: Chad vs Crime Boss. Each has a 100-point health bar and a 99-second round timer. Beating the boss wins the game. If time runs out, the fighter with more health wins.
 
@@ -86,4 +87,4 @@ A level is cleared when all of its robbers have come out and been stopped.
 ## Deployment
 - **Platform**: Cloudflare Pages (Hono + Vite build)
 - **Status**: Local build passes. Not yet deployed. Deploy path (Cloudflare BYOK or Genspark hosted) is waiting on the owner's choice.
-- **Last Updated**: 2026-12-04 (game.js v=17, style.css v=6)
+- **Last Updated**: 2026-12-04 (game.js v=18, style.css v=6)

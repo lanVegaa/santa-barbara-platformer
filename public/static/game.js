@@ -1328,6 +1328,12 @@
   // Robbers come out until the level total has spawned. The level ends once the field is clear.
   function updateLevelFlow() {
     const L = LEVELS[state.level];
+    if (state.transT > 0) {
+      // Beach clear banner: count down, then load the pier.
+      state.transT--;
+      if (state.transT === 0) startLevel(state.level + 1);
+      return;
+    }
     if (state.spawned < L.total) {
       state.waveTimer--;
       if (state.waveTimer <= 0) {
@@ -1335,8 +1341,12 @@
         state.waveTimer = nextWaveFrames();
       }
     } else if (robbers.length === 0) {
-      if (state.level < LEVELS.length - 1) startVictory();
-      else startCutscene();
+      if (state.level === 0) startVictory();          // State Street: victory card, then the surf ride to the beach
+      else if (state.level === 1) {                    // Beach: short banner, straight to the pier
+        state.transT = 150;
+        state.banner = `${L.name} CLEAR`;
+        state.bannerT = 150;
+      } else startCutscene();                          // Pier: cutscene, then the boss fight
     }
   }
 
