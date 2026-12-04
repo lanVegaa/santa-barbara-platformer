@@ -1046,7 +1046,7 @@
   // ---------- game state ----------
   const keys = new Set();
   const mouse = { x: 0, y: 0, inside: false };
-  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150, screen: 'menu', level: 0, spawned: 0, transT: 0, won: false };
+  const state = { lives: MAX_LIVES, score: 0, wave: 0, over: false, invuln: 0, banner: '', bannerT: 0, waveTimer: 150, screen: 'menu', level: 0, spawned: 0, levelWave: 0, transT: 0, won: false };
   const menu = { sel: 0, scroll: 0 };
   let player;
   let robbers = [];
@@ -1100,6 +1100,7 @@
   function startLevel(i) {
     state.level = i;
     state.spawned = 0;
+    state.levelWave = 0;
     state.waveTimer = 200;
     state.banner = `LEVEL ${i + 1}: ${LEVELS[i].name}`;
     state.bannerT = 180;
@@ -1309,7 +1310,11 @@
   function spawnWave() {
     const L = LEVELS[state.level];
     state.wave++;
-    const want = L.waveMin + Math.floor(Math.random() * (L.waveMax - L.waveMin + 1));
+    const k = state.levelWave++;
+    // Ramped levels (the pier) grow each wave: ramp.start, then +ramp.step per wave, capped at waveMax.
+    const want = L.ramp
+      ? Math.min(L.waveMax, L.ramp.start + k * L.ramp.step)
+      : L.waveMin + Math.floor(Math.random() * (L.waveMax - L.waveMin + 1));
     const n = Math.min(want, L.total - state.spawned);
     state.spawned += n;
     state.banner = `WAVE ${state.wave}`;
@@ -1700,7 +1705,7 @@
       platforms: PLATFORMS, sky: SKY_STREET, sunMode: 'sun', mtn: MTN_STREET, scene: buildCity },
     { name: 'BEACH', total: 60, waveMin: 4, waveMax: 7, gapBase: 230, gapJitter: 110, speed: 1.1,
       platforms: BEACH_PLATFORMS, sky: SKY_BEACH, sunMode: 'sun', mtn: MTN_BEACH, scene: buildBeach },
-    { name: 'SANTA BARBARA PIER', total: 100, waveMin: 3, waveMax: 5, gapBase: 400, gapJitter: 160, speed: 1.0,
+    { name: 'SANTA BARBARA PIER', total: 70, waveMin: 3, waveMax: 10, ramp: { start: 3, step: 1 }, gapBase: 400, gapJitter: 160, speed: 1.0,
       platforms: [], sky: SKY_DUSK, sunMode: 'dusk', mtn: MTN_DUSK, scene: buildPier },
   ];
 
@@ -1966,7 +1971,8 @@
 
   const BOSS_SKIN = { base: '#c98a5e', light: '#e2a77c', shade: '#a6684a', deep: '#6e3a24' };
   const BOSS_FAR = { base: '#a86c49', light: '#c98a5e', shade: '#8a5238', deep: '#5e2f1d' };
-  const BOSS_PANTS = '#2b2b30';
+  const BOSS_PANTS = '#141414';   // jumpsuit base colour, with white bands
+  const CHAD_JEANS = '#2f5b8f';
 
   // Joint positions in fighter space. Feet sit at y = 0 and the fighter faces +x. s is the body scale.
   function fighterJoints(f, s) {
@@ -2001,7 +2007,8 @@
   }
 
   // One leg: skin underneath, then jeans, or shorts over the upper leg (with white stripes for sport shorts), then a boot.
-  function paintLeg(c, hip, knee, ankle, skin, pants, shorts, sport, s) {
+  // look.stripe adds horizontal white bands (boss jumpsuit); look.bare draws a bare foot (Chad).
+  function paintLeg(c, hip, knee, ankle, skin, pants, shorts, sport, s, look = {}) {
     limb(c, hip[0], hip[1], knee[0], knee[1], 6 * s, 5 * s, 1, skin.base, skin.light, skin.shade);
     limb(c, knee[0], knee[1], ankle[0], ankle[1], 5 * s, 3.5 * s, 0.8, skin.base, skin.light, skin.shade);
     if (shorts) {
@@ -2022,13 +2029,28 @@
     } else {
       limb(c, hip[0], hip[1], knee[0], knee[1], 8 * s, 7 * s, 1, pants.base, pants.light, pants.shade);
       limb(c, knee[0], knee[1], ankle[0], ankle[1], 7 * s, 5.5 * s, 1, pants.base, pants.light, pants.shade);
+      if (look.stripe) {
+        const dx = ankle[0] - hip[0];
+        const dy = ankle[1] - hip[1];
+        const len = Math.hypot(dx, dy) || 1;
+        for (let i = 0; i <= len; i++) {
+          if (Math.floor(i / 3) % 2 === 0) continue;
+          const u = i / len;
+          fr(c, Math.round(hip[0] + dx * u - 4 * s), Math.round(hip[1] + dy * u), Math.round(8 * s), 1, '#f0f0ea');
+        }
+      }
     }
-    fr(c, ankle[0] - 3, -4, 9, 4, '#2a1f18');
-    fr(c, ankle[0] - 3, -1, 10, 1, '#0b0908');
+    if (look.bare) {
+      fr(c, ankle[0] - 3, -4, 9, 4, skin.base);
+      fr(c, ankle[0] - 3, -1, 10, 1, skin.shade);
+    } else {
+      fr(c, ankle[0] - 3, -4, 9, 4, '#2a1f18');
+      fr(c, ankle[0] - 3, -1, 10, 1, '#0b0908');
+    }
   }
 
   // Torso rows from shoulders to waist, with pecs and abs for bare or tee-shirt torsos.
-  // The boss wears a black and white striped tank with no sleeves.
+  // The boss wears a horizontal black and white sleeveless jumpsuit top.
   function paintTorso(c, J, s, boss, pants, skin, shirtHex) {
     const top = Math.round(J.shY);
     const bot = Math.round(J.hipY - 3 * s);
@@ -2043,7 +2065,7 @@
       const x0 = cx - hw;
       const w = hw * 2;
       if (boss) {
-        for (let x = 0; x < w; x++) fr(c, x0 + x, y, 1, 1, Math.floor(x / 3) % 2 ? '#f0f0ea' : '#141414');
+        fr(c, x0, y, w, 1, Math.floor(i / 2) % 2 ? '#f0f0ea' : '#141414');
         fr(c, x0, y, 1, 1, '#2a2a2a');
         fr(c, x0 + w - 1, y, 1, 1, '#2a2a2a');
       } else {
@@ -2077,9 +2099,9 @@
     const hy = Math.round(J.headY);
     const r = Math.round(9 * s);
     const skin = boss ? BOSS_SKIN : SK;
-    const hair = boss ? '#2a1d14' : '#e7b84a';
-    const hairHi = boss ? '#4a3626' : '#fff0a0';
-    const hairDk = boss ? '#17100a' : '#a8741a';
+    const hair = boss ? '#2a1d14' : '#261208';
+    const hairHi = boss ? '#4a3626' : '#4a2a18';
+    const hairDk = boss ? '#17100a' : '#120804';
     blob(c, hx - 1, hy - 2, r + 1.5, hair);
     if (!boss) {
       fr(c, hx - 5, hy - r - 3, 4, 2, hairHi);
@@ -2088,6 +2110,12 @@
     blob(c, hx + 1, hy + 2, r - 1, skin.base);
     fr(c, hx - r + 1, hy + 2, 3, 4, skin.shade);
     fr(c, hx - r + 2, hy + r - 2, 2 * r - 4, 1, skin.shade);
+    if (!boss) {
+      // Red headband across the forehead, tail hanging behind.
+      fr(c, hx - r + 1, hy - 4, 2 * r, 2, '#c81818');
+      fr(c, hx - r - 4, hy - 4, 5, 2, '#c81818');
+      fr(c, hx - r - 3, hy - 2, 3, 2, '#9a1010');
+    }
     if (boss) {
       fr(c, hx - 2, hy - 1, 8, 3, '#0e0e12');
       fr(c, hx - 1, hy, 2, 1, '#5a6a84');
@@ -2125,32 +2153,34 @@
     fr(c, Math.round(hx) + 1, Math.round(hy) - 2, 2, 3, skin.shade);
   }
 
-  // Paints one fighter in local space. Chad's outfit comes from the customize choices.
+  // Paints one fighter in local space. Chad is shirtless in jeans, barefoot, with a red headband.
+  // The boss wears a horizontal black and white sleeveless jumpsuit.
   function paintFighter(c, f) {
     const boss = f.kind === 'boss';
     const s = boss ? 1.12 : 1;
     const J = fighterJoints(f, s);
     const skin = boss ? BOSS_SKIN : SK;
     const farSkin = boss ? BOSS_FAR : SK_FAR;
-    const legHex = boss ? BOSS_PANTS : PALETTE[custom.legsColor].hex;
+    const legHex = boss ? BOSS_PANTS : CHAD_JEANS;
     const pants = tones(legHex);
     const pantsFar = tones(legHex, -28);
-    const shorts = !boss && custom.legs > 0;
-    const sport = !boss && custom.legs === 2;
-    const shirtHex = !boss && custom.shirt > 0 ? PALETTE[custom.shirtColor].hex : null;
-    const sleeve = shirtHex ? tones(shirtHex) : null;
-    const sleeveFar = shirtHex ? tones(shirtHex, -28) : null;
+    const look = boss ? { stripe: true } : { bare: true };
     const shoulderY = J.shY + 4 * s;
     const farX = J.lean * 0.6 - 10 * s;
     const nearX = J.lean * 0.6 + 10 * s;
 
-    paintLeg(c, J.hipB, J.kneeB, J.ankleB, farSkin, pantsFar, shorts, sport, s);
-    paintArm(c, farX, shoulderY, armTargets(f, -1), s, farSkin, sleeveFar, f.recoil, boss);
-    paintLeg(c, J.hipF, J.kneeF, J.ankleF, skin, pants, shorts, sport, s);
-    paintTorso(c, J, s, boss, pants, skin, shirtHex);
+    paintLeg(c, J.hipB, J.kneeB, J.ankleB, farSkin, pantsFar, false, false, s, look);
+    paintArm(c, farX, shoulderY, armTargets(f, -1), s, farSkin, null, f.recoil, boss);
+    paintLeg(c, J.hipF, J.kneeF, J.ankleF, skin, pants, false, false, s, look);
+    // Neck: skin column from the jaw down into the shoulders. Drawn before the torso so the collar covers its base.
+    const nx = Math.round(J.headX);
+    const ny = Math.round(J.headY + 6 * s);
+    const nb = Math.round(J.shY + 3 * s);
+    fr(c, nx - 3, ny, 6, nb - ny, skin.base);
+    fr(c, nx + 1, ny, 2, nb - ny, skin.shade);
+    paintTorso(c, J, s, boss, pants, skin, null);
     paintHead(c, J, s, boss);
-    if (!boss && custom.hat > 0) drawHat(c, custom.hat, PALETTE[custom.hatColor].hex, J.headX, J.headY + 19);
-    paintArm(c, nearX, shoulderY, armTargets(f, 1), s, skin, sleeve, f.recoil, boss);
+    paintArm(c, nearX, shoulderY, armTargets(f, 1), s, skin, null, f.recoil, boss);
   }
 
   // Paints a fighter, adds a dark outline and a hit flash, then draws it with its feet at (x, floorY).
