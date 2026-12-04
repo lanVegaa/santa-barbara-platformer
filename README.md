@@ -33,7 +33,7 @@
 ## Levels
 1. **State Street**: 30 robbers in waves of 4 to 7
 2. **Beach**: 60 robbers in waves of 4 to 7, at a faster pace
-3. **Santa Barbara Pier**: 70 robbers in scaling waves. Wave 1 has 3 robbers, and each wave adds one more, up to 10 per wave. At dusk.
+3. **Santa Barbara Pier**: 100 robbers in waves of 3 to 5, at a slower pace, at dusk
 
 A level is cleared when all of its robbers have come out and been stopped.
 - **After State Street**: a "VICTORY!" card, then the surfer rides a wave along the coast to the Beach.
@@ -62,10 +62,6 @@ A level is cleared when all of its robbers have come out and been stopped.
 - Pick with the digit keys 1-4 or by clicking an option. Escape or a click outside the panel closes it.
 - Choosing an option starts a fresh run at that level. The boss fight option jumps to the aquarium fight.
 - The button is hidden during the victory card, the surf ride and the pier cutscene.
-
-### Fighter looks
-- **Chad**: shirtless, blue jeans, bare feet, short dark hair with a red headband. Loosely based on the reference sprite the owner shared. Drawn procedurally, not copied pixel for pixel.
-- **Crime Boss**: horizontal black and white sleeveless jumpsuit with bare muscular arms.
 
 ## URLs
 - **Local dev**: http://localhost:3000/
@@ -98,4 +94,4 @@ A level is cleared when all of its robbers have come out and been stopped.
 ## Deployment
 - **Platform**: Cloudflare Pages (Hono + Vite build)
 - **Status**: Local build passes. Not yet deployed. Deploy path (Cloudflare BYOK or Genspark hosted) is waiting on the owner's choice.
-- **Last Updated**: 2026-12-04 (game.js v=21, style.css v=6)
+- **Last Updated**: 2026-12-04 (game.js v=19, style.css v=6)
